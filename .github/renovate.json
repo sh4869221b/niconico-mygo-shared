@@ -1,0 +1,35 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "schedule:daily"],
+  "timezone": "Asia/Tokyo",
+  "enabledManagers": ["gomod", "github-actions"],
+  "automerge": false,
+  "prConcurrentLimit": 3,
+  "separateMinorPatch": true,
+  "packageRules": [
+    {
+      "description": "Keep the minimum Go version a manual compatibility decision.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["golang"],
+      "enabled": false
+    },
+    {
+      "description": "Check module compatibility and refresh go.sum for direct and indirect updates.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["require", "indirect"],
+      "enabled": true,
+      "constraintsFiltering": "strict",
+      "postUpdateOptions": ["gomodTidy"]
+    },
+    {
+      "description": "Batch Go modules, the setup-go toolchain and pinned Actions for routine updates.",
+      "matchUpdateTypes": ["patch", "digest", "pinDigest"],
+      "groupName": "Go and CI patches"
+    },
+    {
+      "description": "Review toolchain, action and pre-1.0 module compatibility before opening upgrade PRs.",
+      "matchUpdateTypes": ["minor", "major"],
+      "dependencyDashboardApproval": true
+    }
+  ]
+}

@@ -44,3 +44,9 @@ go vet -mod=readonly ./...
 MyGo の移植元を検証するには、Desktop の Git 履歴を含むクローンを用意して `python3 tools/import-mygo.py ../niconico-desktop-mygo` を実行します。現在の作業ツリーや main の内容に左右されず、固定したコミット内のツリーと突き合わせます。新規に生成する場合のみ、mygo ディレクトリがない状態で `--create` を指定します。
 
 [出典、移植した範囲および第三者のライセンス](NOTICES.md)
+
+## 依存関係の更新
+
+[Renovate](.github/renovate.json) は Go モジュール、GitHub Actions の固定 SHA と版、[CI の `setup-go` の `go-version`](.github/workflows/test.yml) を確認します。`go.mod` の `go` は利用側の最小対応版です。CI のテスト版とは分けて管理し、最小対応版の変更は両アプリへの影響を確認して判断します。
+
+パッチと SHA の更新はまとめ、マイナー・メジャー更新は Dependency Dashboard で承認してから PR を作成します。自動マージは行いません。レビュー時には `go.mod` の差分、[依存ライセンスと版の記載](NOTICES.md)、Linux・Windows x64・Windows ARM64 のテスト結果を確認してください。
