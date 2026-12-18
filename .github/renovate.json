@@ -27,9 +27,14 @@
       "groupName": "Go and CI patches"
     },
     {
-      "description": "Review toolchain, action and pre-1.0 module compatibility before opening upgrade PRs.",
-      "matchUpdateTypes": ["minor", "major"],
+      "description": "Keep major upgrades subject to dashboard approval.",
+      "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Open minor-update pull requests without dashboard approval.",
+      "matchUpdateTypes": ["minor"],
+      "dependencyDashboardApproval": false
     }
   ]
 }
