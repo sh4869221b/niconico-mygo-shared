@@ -1,0 +1,36 @@
+# 出典と第三者ライセンス
+
+## 共有処理
+
+同一所有者の次の 2 プロジェクトから、依頼に基づいて共通部分を移しました。各アプリのルートにはアプリ全体を対象とするライセンスの記載はありません。このリポジトリでも、下記の第三者ライセンスをアプリ固有のコードや共有処理に一律に適用していません。
+
+* [Niconeon v0.1.13](https://github.com/sh4869221b/niconeon/tree/3d405f4c1cf9226c0233454af3f46c87087225c5)（main と同一）
+* [Niconico Desktop MyGo #220 反映後](https://github.com/sh4869221b/niconico-desktop-mygo/tree/e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac)（v0.4.19 からの変更は先頭映像の復旧）
+
+| 移行先 | 利用したコードと範囲 |
+| --- | --- |
+| bounded, commenttext | 両者で一致した bounded_read.go と internal/commenttext/text.go、およびテスト。ベンチマークは Desktop 版 |
+| comment | native_comment_decode.go, native_comment_tokens.go のブロック読み取り、トークン解析、整形、安定ソート。通信・投稿者情報の変換・保存可否の判断は除外 |
+| danmaku | native_danmaku.go と Desktop の native_display.go のコマンド、フォント、表示時刻・順序、表示枠と文字計測。配置・描画・先読みの状態管理は除外 |
+| playback | playback.go と native_player.go の時刻表示、動画の表示範囲 |
+| density | comment_density.go と native_heatmap.go の区間計算と集計。対象の絞り込み、列数、終端の扱い、再集計のタイミング、描画はアプリ側で指定 |
+
+## MyGo
+
+[MyGo v0.11.1](https://github.com/egoist/mygo/tree/a6b1443931c10e6308c5fec726ec9544ee54bba5) を基に [Desktop で改修したソース](https://github.com/sh4869221b/niconico-desktop-mygo/tree/e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac/dependencies/mygo) を利用しています。Copyright (c) 2026 MyGo contributors、[MIT ライセンス本文](mygo/LICENSE)。Desktop v0.4.19 時点の Git tree `fe092b3e7ccaacb41f988add71c026b75ba0c33d` から #220 の先頭フレーム再読み込み修正を取り込んだ `af9b08c80cb5e5f33319166aaf3b56739bba7386` です。
+
+`mygo/` は上記ツリーの実装、組み込みデータ、テスト（動画 2 点を含む）、ライセンスの計 774 ファイルです。Go ファイル中のパッケージパスを本モジュールに合わせて置換しています。元の go.mod、開発ツール・リポジトリ設定と説明文書の計 10 ファイルは除外しています。対象の一覧と移植手順は [tools/import-mygo.py](tools/import-mygo.py) にあります。テスト動画はアプリの実行ファイルに組み込まれません。
+
+## ビルドに関連する通知
+
+[third_party/](third_party/) の本文は Niconeon v0.1.13 の同名ファイルです。アプリの配布時は使用したツールチェーンとモジュールのバージョンに合わせて同梱してください。
+
+| 対象 | ファイル |
+| --- | --- |
+| MyGo (MIT) | mygo-LICENSE |
+| Go (BSD-3-Clause) | go-LICENSE, go-PATENTS |
+| github.com/ebitengine/purego v0.11.3 (Apache-2.0) | purego-LICENSE |
+| github.com/go-text/typesetting v0.3.5 (Unlicense OR BSD-3-Clause) | go-text-typesetting-LICENSE |
+| golang.org/x/image v0.48.0, x/net v0.65.0, x/text v0.45.0 (BSD-3-Clause) | golang-x-*-LICENSE, golang-x-*-PATENTS |
+| [Unicode データ](https://www.unicode.org/license.txt) | Unicode-LICENSE |
+| [Public Suffix List](https://github.com/publicsuffix/list/blob/d6c92f1bbb7433e5db7b8405c25d4035fb8ff376/public_suffix_list.dat)（x/net/publicsuffix の生成元、MPL-2.0） | public-suffix-list-LICENSE |

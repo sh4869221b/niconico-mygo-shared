@@ -1,0 +1,53 @@
+"""Reproduce or verify the MyGo source tree from a Desktop git checkout."""
+
+import argparse
+import io
+import subprocess
+import tarfile
+from pathlib import Path
+
+COMMIT = "e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac"
+TREE = "af9b08c80cb5e5f33319166aaf3b56739bba7386"
+SKIP = {".bun-version", ".gitattributes", ".gitignore", "AGENTS.md", "README.md",
+        "bun.lock", "go.mod", "mise.toml", "package.json", "tsconfig.json"}
+ROOT = Path(__file__).resolve().parents[1] / "mygo"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("desktop", help="Path to niconico-desktop-mygo with the source commit")
+    parser.add_argument("--create", action="store_true", help="Create a fresh mygo/ directory instead of comparing")
+    args = parser.parse_args()
+    git = ["git", "-C", args.desktop]
+    source = COMMIT + ":dependencies/mygo"
+    tree = subprocess.check_output([*git, "rev-parse", source], text=True).strip()
+    if tree != TREE:
+        raise SystemExit(f"unexpected engine source {tree}")
+    data = subprocess.check_output([*git, "archive", "--format=tar", tree])
+    if args.create:
+        ROOT.mkdir()
+    expected = set()
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        for entry in archive:
+            if entry.isdir() or entry.name in SKIP:
+                continue
+            path = ROOT / entry.name
+            if not entry.isfile() or not path.resolve().is_relative_to(ROOT):
+                raise SystemExit(f"unexpected source file {entry.name}")
+            content = archive.extractfile(entry).read()
+            if path.suffix == ".go":
+                content = content.replace(b"github.com/egoist/mygo", b"github.com/sh4869221b/niconico-mygo-shared/mygo")
+            if args.create:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            if not path.is_file() or path.read_bytes() != content:
+                raise SystemExit(f"missing or changed: {path}")
+            expected.add(path)
+    extras = {p for p in ROOT.rglob("*") if p.is_file()} - expected
+    if extras:
+        raise SystemExit(f"unexpected engine files: {sorted(extras)}")
+    print(f"Verified {len(expected)} files from {tree}")
+
+
+if __name__ == "__main__":
+    main()
