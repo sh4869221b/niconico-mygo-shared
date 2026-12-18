@@ -1,0 +1,29 @@
+# niconico-mygo-shared
+
+[Niconeon](https://github.com/sh4869221b/niconeon) と [Niconico Desktop MyGo](https://github.com/sh4869221b/niconico-desktop-mygo) で同じ動作を保つための Go モジュールです。アカウント、履歴の保存、キャッシュの採用条件、弾幕の配置、画面操作は各アプリが管理します。
+
+## 接続方法
+
+初版のリリース対象は `github.com/sh4869221b/niconico-mygo-shared v0.1.0`、Go 1.27.4 以上です。Go の依存モジュールの `replace` は利用側に伝わらないため、MyGo もこの単一モジュールのパッケージとして提供します。
+
+* 旧 `github.com/egoist/mygo` の require と replace を削除します。
+* Go ソースとテスト、CI、パッケージ作成時の `-X`、依存検査で同パスを `github.com/sh4869221b/niconico-mygo-shared/mygo` に置き換えます。サブパス `/ui`、`/ui/video`、`/transfer` と型名は同じです。例として製品版の指定は `-X github.com/sh4869221b/niconico-mygo-shared/mygo.production=1` です。
+* `go mod tidy`、`GOWORK=off go test -mod=readonly ./...` で確認します。各アプリの配布物には MyGo の MIT ライセンスと既存の依存関係の通知を同梱します。
+
+採用元は Desktop [e1c7fcf0](https://github.com/sh4869221b/niconico-desktop-mygo/tree/e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac/dependencies/mygo) の Git tree `af9b08c80cb5e5f33319166aaf3b56739bba7386` です。Windows ARM64 で先頭フレームの再生が止まる場合の復旧を含み、Niconeon v0.1.13 と一致します。
+
+## パッケージと移行先
+
+以下のパスはすべてモジュールのルートからの相対パスです。
+
+* `commenttext` は従来の `List`, `Overlay`, `OverlayForList` を提供します。
+* `bounded.Read(r io.Reader, length, limit int64) ([]byte, error)` は従来の readBounded と同様に上限超過の判定用に 1 バイト余分に読みます。
+* `comment.ReadBlocks(r io.Reader, length int64) ([][]byte, error)` は `comment.ResponseLimit` (8 MiB) 超過時に失敗します。通信エラーはアプリ側で変換します。行の保持数上限は `comment.Limit` (15000) です。
+* `comment.Hint(parts [][]byte) int`, `comment.Unmarshal(parts [][]byte, dst any, opts ...jsonv2.Options) error` で配列の初期容量と JSON の読み取りを共通化します。アプリのエンベロープと JSON オプションはそのまま使えます。
+* `comment.ReadArray(d *jsontext.Decoder, seen *bool, mode comment.Mode, read func() error) error` の重複は `comment.ErrRepeatedArray` です。Desktop は `comment.Compatible` を使って重複時に元データを再解析し、Niconeon は `comment.Strict` を使って重複と null 配列を拒否します。
+* 応答ごとに `comment.Decoder{Mode: comment.Strict}` または `comment.Decoder{Mode: comment.Compatible}` を用意します。`decoder.ReadRow(d *jsontext.Decoder, keep bool) (comment.Row, error)` の結果は `Body string`, `VposMs int64`, `Commands []string`, `UserID string`, `ID string`, `PostedAt time.Time`, `Incomplete bool` です。UserID はその場でアプリ固有の照合に使い、行全体を保存しないでください。Strict では欠落した必須フィールドがあると Body と UserID は空になります。履歴用 ID の検証とスレッド照合は各アプリで行います。
+* `comment.Normalize(body string, ms int64) string` が空の行を除外します。`comment.Sort(rows, func(r *timedComment) int64 { return r.VposMs })` で同時刻の順を維持します。
+* `playback.FormatTime(d time.Duration)`, `playback.FormatDuration(d time.Duration)`, `playback.FormatMinutes(s int)` は文字列を返します。`playback.VideoBounds(r ui.Rect, w, h int) ui.Rect` は映像の表示範囲を計算します。
+* `danmaku.ParseStyle(commands []string) Style` の結果は `Position` (Scroll, Top, Bottom), `Size float32`, `RGB uint32` です。`danmaku.Cues(rows, func(r *timedComment) (string, int64, []string) { return r.Body, r.VposMs, r.Commands })` は `[]danmaku.Cue` (Body, Start, End, Style, Row) を返します。Start と End はミリ秒、Row は元の添字です。
+* `danmaku.Font(size float32) ui.Font`, `danmaku.Bounds(view, picture ui.Rect) ui.Rect`, `danmaku.Measure(key danmaku.MeasureKey, width, height float32, fontSize int, extent func(string, ui.Font, float32, bool) (float32, float32)) danmaku.Metrics` を提供します。MeasureKey は Body, Size, Fixed、Metrics は Width, Height, FontSize, FitWidth を持ちます。
+* `density.Step(duration time.Duration, columns int) time.Duration` と `density.Count(duration, step time.Duration, end density.End, n int, at func(int) time.Duration) density.Histogram` が秒単位の区間幅と件数を求めます。Histogram は Duration, Step, Counts, Peak と Interval(i) を持ちます。Desktop は 100 列で `density.IncludeEnd`、Niconeon は表示幅で列数を決め `density.ExcludeEnd` を使います。
