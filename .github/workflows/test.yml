@@ -34,6 +34,22 @@ jobs:
       - name: Test native-only build
         if: runner.os == 'Windows'
         run: go test -v -mod=readonly -tags mygo_nowebview,mygo_noinspector ./danmaku ./playback ./mygo/ui ./mygo/ui/video
+      - name: Exercise first-frame recovery with the native ARM64 decoder
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          # The source snapshot gates these tests on amd64. An overlay
+          # changes only their build constraint, leaving the engine intact.
+          if ((go env GOARCH) -ne 'arm64') { throw 'Expected native ARM64' }
+          $source = (Resolve-Path mygo/ui/video/mf_start_windows_test.go).Path
+          $test = Join-Path $env:RUNNER_TEMP 'mf_start_arm64.go'
+          $overlay = Join-Path $env:RUNNER_TEMP 'overlay.json'
+          $original = Get-Content -Raw $source
+          $arm = $original.Replace('//go:build windows && amd64', '//go:build windows && arm64')
+          if ($arm -eq $original) { throw 'Check the Media Foundation test build constraint' }
+          Set-Content -NoNewline -Path $test -Value $arm
+          @{ Replace = @{ $source = $test } } | ConvertTo-Json | Set-Content $overlay
+          go test -overlay $overlay -mod=readonly -count=1 -v -run '^TestMediaFoundation' ./mygo/ui/video
       - name: Test WebView2
         if: matrix.os == 'windows-latest'
         run: go test -mod=readonly -tags mygo_webview_regression -v ./mygo

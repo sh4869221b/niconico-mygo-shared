@@ -30,7 +30,7 @@
 
 ## 検証
 
-Go 1.27.4 以上で、ワークスペースと cgo を無効にしてテストします。CI は Linux と Windows (x64, ARM64) で実行します。Windows では Media Foundation の動作と WebView を使わないビルドを確認し、x64 では WebView2 のテストも実行します。
+Go 1.27.4 以上で、ワークスペースと cgo を無効にしてテストします。CI は Linux と Windows (x64, ARM64) で実行します。Windows では Media Foundation の動作と WebView を使わないビルドを確認し、x64 では WebView2 のテストも実行します。元の先頭フレーム復旧テストは amd64 専用のため、ARM64 ではテストファイルのビルド条件だけを `go test -overlay` で差し替えて実行します。
 
 ```sh
 export CGO_ENABLED=0 GOWORK=off
