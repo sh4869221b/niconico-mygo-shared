@@ -20,10 +20,27 @@
 * `bounded.Read(r io.Reader, length, limit int64) ([]byte, error)` は従来の readBounded と同様に上限超過の判定用に 1 バイト余分に読みます。
 * `comment.ReadBlocks(r io.Reader, length int64) ([][]byte, error)` は `comment.ResponseLimit` (8 MiB) 超過時に失敗します。通信エラーはアプリ側で変換します。行の保持数上限は `comment.Limit` (15000) です。
 * `comment.Hint(parts [][]byte) int`, `comment.Unmarshal(parts [][]byte, dst any, opts ...jsonv2.Options) error` で配列の初期容量と JSON の読み取りを共通化します。アプリのエンベロープと JSON オプションはそのまま使えます。
-* `comment.ReadArray(d *jsontext.Decoder, seen *bool, mode comment.Mode, read func() error) error` の重複は `comment.ErrRepeatedArray` です。Desktop は `comment.Compatible` を使って重複時に元データを再解析し、Niconeon は `comment.Strict` を使って重複と null 配列を拒否します。
+* `comment.ReadArray(d *jsontext.Decoder, seen *bool, mode comment.Mode, read func() error) error` の重複は `comment.ErrRepeatedArray` です。Desktop は `comment.Compatible` を使って重複時に元データを再解析し、Niconeon は `comment.Strict` を使って重複と null 配列を拒否します。ローカルファイルの読み込みでは、配列形式のエラー（`comment.ErrInvalid`、`comment.ErrRepeatedArray`）を既存のアプリ用エラーに変換し、コールバック独自のエラーは保持します。
 * 応答ごとに `comment.Decoder{Mode: comment.Strict}` または `comment.Decoder{Mode: comment.Compatible}` を用意します。`decoder.ReadRow(d *jsontext.Decoder, keep bool) (comment.Row, error)` の結果は `Body string`, `VposMs int64`, `Commands []string`, `UserID string`, `ID string`, `PostedAt time.Time`, `Incomplete bool` です。UserID はその場でアプリ固有の照合に使い、行全体を保存しないでください。Strict では欠落した必須フィールドがあると Body と UserID は空になります。履歴用 ID の検証とスレッド照合は各アプリで行います。
 * `comment.Normalize(body string, ms int64) string` が空の行を除外します。`comment.Sort(rows, func(r *timedComment) int64 { return r.VposMs })` で同時刻の順を維持します。
 * `playback.FormatTime(d time.Duration)`, `playback.FormatDuration(d time.Duration)`, `playback.FormatMinutes(s int)` は文字列を返します。`playback.VideoBounds(r ui.Rect, w, h int) ui.Rect` は映像の表示範囲を計算します。
 * `danmaku.ParseStyle(commands []string) Style` の結果は `Position` (Scroll, Top, Bottom), `Size float32`, `RGB uint32` です。`danmaku.Cues(rows, func(r *timedComment) (string, int64, []string) { return r.Body, r.VposMs, r.Commands })` は `[]danmaku.Cue` (Body, Start, End, Style, Row) を返します。Start と End はミリ秒、Row は元の添字です。
 * `danmaku.Font(size float32) ui.Font`, `danmaku.Bounds(view, picture ui.Rect) ui.Rect`, `danmaku.Measure(key danmaku.MeasureKey, width, height float32, fontSize int, extent func(string, ui.Font, float32, bool) (float32, float32)) danmaku.Metrics` を提供します。MeasureKey は Body, Size, Fixed、Metrics は Width, Height, FontSize, FitWidth を持ちます。
 * `density.Step(duration time.Duration, columns int) time.Duration` と `density.Count(duration, step time.Duration, end density.End, n int, at func(int) time.Duration) density.Histogram` が秒単位の区間幅と件数を求めます。Histogram は Duration, Step, Counts, Peak と Interval(i) を持ちます。Desktop は 100 列で `density.IncludeEnd`、Niconeon は表示幅で列数を決め `density.ExcludeEnd` を使います。
+
+## 検証
+
+Go 1.27.4 以上で、ワークスペースと cgo を無効にしてテストします。CI は Linux と Windows (x64, ARM64) で実行します。Windows では Media Foundation の動作と WebView を使わないビルドを確認し、x64 では WebView2 のテストも実行します。元の先頭フレーム復旧テストは amd64 専用のため、ARM64 ではテストファイルのビルド条件だけを `go test -overlay` で差し替えて実行します。
+
+```sh
+export CGO_ENABLED=0 GOWORK=off
+go mod download
+go mod verify
+go mod tidy -diff
+go test -mod=readonly ./...
+go vet -mod=readonly ./...
+```
+
+MyGo の移植元を検証するには、Desktop の Git 履歴を含むクローンを用意して `python3 tools/import-mygo.py ../niconico-desktop-mygo` を実行します。現在の作業ツリーや main の内容に左右されず、固定したコミット内のツリーと突き合わせます。新規に生成する場合のみ、mygo ディレクトリがない状態で `--create` を指定します。
+
+[出典、移植した範囲および第三者のライセンス](NOTICES.md)
