@@ -1,0 +1,321 @@
+package danmaku
+
+import (
+	"slices"
+	"unicode/utf8"
+
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+)
+
+// Box describes the measured position in viewport coordinates.
+type Box struct {
+	Start, End    int64
+	Width, Height float32
+	Y             float32
+	Row           uint16 // original row, stable across seeks
+}
+
+// X is the horizontal coordinate of a scrolling label at a media millisecond.
+func (c Box) X(at int64, areaWidth float32) float32 {
+	return areaWidth - (areaWidth+c.Width)*float32(at-c.Start)/float32(c.End-c.Start)
+}
+
+func (c Box) left(at int64, width float32, pos Position) float32 {
+	if pos == Scroll {
+		return c.X(at, width)
+	}
+	return (width - c.Width) / 2
+}
+
+// Label is one active cue, in paint order.
+type Label struct {
+	Box
+	Body     string
+	FontSize float32
+	Style    Style
+	Index    int        // index in the current filtered cue list
+	hitRects *[]ui.Rect // populated on demand for labels with gaps
+}
+
+// Both the batch painter and pointer hit testing use the media time of
+// the displayed frame, including the moving label's clipped entrance/exit.
+func (c *Label) Bounds(r ui.Rect, ms int64) ui.Rect {
+	x := c.left(ms, r.W, c.Style.Position)
+	if x >= r.W || x+c.Width <= 0 {
+		return ui.Rect{}
+	}
+	return ui.Rect{X: r.X + x, Y: r.Y + c.Y, W: c.Width + LabelWidthAllowance, H: c.Height}
+}
+
+// Overlay owns the UI-thread state of one video. Its zero value is ready
+// for use. Do not copy it after drawing. Treat frame and cache fields as
+// read-only. Use InvalidateLayout when replacing or filtering cues.
+type Overlay struct {
+	Width, Height float32
+	FontSize      int
+	// Placement and the active paint list both use media time.
+	Last          int64
+	nextExpiry    int64
+	Next          int
+	placement     placement
+	glyphEstimate int
+	Active        []Label
+	Layouts       []ui.LabelLayout // same order and lifetime as Active
+	Measures      map[MeasureKey]Metrics
+	labels        ui.TextLabels
+	drawLabels    func(*ui.Painter, ui.Rect)
+	held          []ui.LabelLayout // cleared after each rebuild
+	// A DPI transition can precede the resize notification. Preserve the
+	// current positions until geometry changes, then discard the old dimensions.
+	metricsScaleChanged bool
+	LayoutDirty         bool
+	Prewarm             Lookahead
+}
+
+// InvalidateLayout drops placements and shaped text, retaining numeric measurements.
+func (d *Overlay) InvalidateLayout() {
+	clear(d.Layouts)
+	d.Refilter()
+}
+
+// Refilter discards placement, including priority reservations, but keeps
+// live layouts indexed by their original row in the same source video.
+func (d *Overlay) Refilter() {
+	d.placement = placement{}
+	d.RebuildActive()
+}
+
+// RebuildActive restarts an unchanged stream after a seek.
+func (d *Overlay) RebuildActive() {
+	d.Prewarm.Reset()
+	d.LayoutDirty = true
+}
+
+// SetFontSize invalidates cached measurements only on effective size changes.
+func (d *Overlay) SetFontSize(size int) {
+	if EffectiveFontSize(d.FontSize) == EffectiveFontSize(size) {
+		return
+	}
+	d.FontSize = size
+	clear(d.Measures)
+	d.InvalidateLayout()
+}
+
+// Draw paints cues in stable entrance order at media time ms.
+// Use a stable list from Cues, with any filtering preserving order and row IDs.
+// Pass nil for start when no background measurements are available.
+func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, start *StartMetrics) {
+	if r.W < 10 || r.H < 30 {
+		return
+	}
+	d.labels = ctx.TextLabels()
+	d.Prewarm.drawFrame = ctx.Now()
+	if d.Prewarm.SetScale(ctx.RenderScale()) {
+		d.metricsScaleChanged = true
+	}
+	resized := d.Width != r.W || d.Height != r.H
+	if resized {
+		if d.Height != r.H || d.metricsScaleChanged {
+			clear(d.Measures)
+		}
+		d.metricsScaleChanged = false
+	}
+	var held []ui.LabelLayout
+	if resized || d.LayoutDirty || len(d.placement.boxes) != len(comments) || d.placement.outside(ms) || ms < d.Last || ms-d.Last >= ScrollLifetime {
+		d.Prewarm.Reset()
+		d.LayoutDirty = false
+		// Smaller bursts usually fit in the shared text cache. Avoid a
+		// separate row index for ordinary seeks and font changes.
+		if d.Height == r.H && len(d.Active) >= 1024 {
+			held = d.liveLayouts(ms)
+		}
+		d.Width, d.Height = r.W, r.H
+		d.Next = d.placement.restart(comments, ms, resized)
+		clear(d.Active)
+		clear(d.Layouts)
+		d.Layouts = d.Layouts[:0]
+		d.Active = d.Active[:0]
+	}
+	d.Last = ms
+	// Most frames expire nothing. Only compact the active slice when a
+	// comment actually ends, keeping the draw order of simultaneous cues.
+	if len(d.Active) != 0 && ms >= d.nextExpiry {
+		active := d.Active[:0]
+		for i := range d.Active {
+			item := &d.Active[i]
+			if item.End > ms {
+				if len(active) == 0 || item.End < d.nextExpiry {
+					d.nextExpiry = item.End
+				}
+				d.Layouts[len(active)] = d.Layouts[i]
+				active = append(active, *item)
+			}
+		}
+		clear(d.Active[len(active):])
+		clear(d.Layouts[len(active):])
+		d.Layouts = d.Layouts[:len(active)]
+		d.Active = active
+	}
+	d.glyphEstimate = d.ReserveBurst(comments[d.Next:], ms)
+	for d.Next < len(comments) && comments[d.Next].Start <= ms {
+		c := comments[d.Next]
+		if c.End <= d.placement.cut {
+			// A shorter fixed caption can expire before an earlier
+			// scrolling one. Skip it even inside the surviving run.
+			d.Next++
+			continue
+		}
+		m, layout := d.measureWithStart(c, start)
+		box := d.placeCue(comments, d.Next, m, start)
+		d.Next++
+		if c.End > ms && box.Width > 0 && box.Height > 0 {
+			if len(d.Active) == 0 || c.End < d.nextExpiry {
+				d.nextExpiry = c.End
+			}
+			d.Active = append(d.Active, Label{
+				Box: box, Body: c.Body, FontSize: m.FontSize, Style: c.Style, Index: d.Next - 1,
+			})
+			if int(c.Row) < len(held) && layout == (ui.LabelLayout{}) {
+				layout = held[c.Row]
+			}
+			d.Layouts = append(d.Layouts, layout)
+		}
+	}
+	clear(held)
+	if len(d.Active) == 0 {
+		return
+	}
+	// Paint the labels as a group. The player handles their input separately
+	// without building one UI node per cue.
+	if d.drawLabels == nil {
+		d.drawLabels = d.paint
+	}
+	ui.Box(ctx).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).IgnoreInput(true).AccessHidden(true).Draw(d.drawLabels)
+}
+
+// Shared text cache eviction can otherwise reshape a whole large burst
+// on a small seek. Carry only the layouts still alive at ms
+// into this rebuild. Placement is independent of these shaped layouts.
+func (d *Overlay) liveLayouts(ms int64) []ui.LabelLayout {
+	maxRow := -1
+	for i := range d.Active {
+		c := &d.Active[i]
+		if c.Start <= ms && ms < c.End && d.Layouts[i] != (ui.LabelLayout{}) {
+			maxRow = max(maxRow, int(c.Row))
+		}
+	}
+	if maxRow < 0 {
+		return nil
+	}
+	d.held = slices.Grow(d.held[:0], maxRow+1)[:maxRow+1]
+	held := d.held
+	for i := range d.Active {
+		c := &d.Active[i]
+		if c.Start <= ms && ms < c.End && int(c.Row) < len(held) {
+			held[c.Row] = d.Layouts[i]
+		}
+	}
+	return held
+}
+
+// ReserveBurst avoids repeated growth and copying when a frame admits
+// many labels at once. Each rune can contribute both stroke and fill.
+// Limit the hint for long, mostly clipped lines. Painting grows normally
+// if more glyphs are needed.
+func (d *Overlay) ReserveBurst(pending []Cue, ms int64) int {
+	const batch = 64
+	if len(pending) < batch || pending[batch-1].Start > ms {
+		return 0
+	}
+	count, glyphs := 0, 0
+	for i := range pending {
+		c := &pending[i]
+		if c.Start > ms {
+			break
+		}
+		if c.End > ms {
+			count++
+			glyphs += 2 * min(24, utf8.RuneCountInString(c.Body))
+		}
+	}
+	d.Active = slices.Grow(d.Active, count)
+	d.Layouts = slices.Grow(d.Layouts, count)
+	return glyphs
+}
+
+func (d *Overlay) paint(p *ui.Painter, Bounds ui.Rect) {
+	p.Clip(Bounds, 0, func() { d.paintLabels(p, Bounds) })
+}
+
+func (d *Overlay) paintLabels(p *ui.Painter, r ui.Rect) {
+	labels := d.labels.Painter(p)
+	labels.ReserveGlyphs(d.glyphEstimate)
+	stroke := 2 * max(1, r.H/280)
+	dark, light := ui.NewTextStroke(stroke, ui.RGB(0, 0, 0)), ui.NewTextStroke(stroke, ui.RGB(255, 255, 255))
+	font := Font(0)
+	for i := range d.Active {
+		item := &d.Active[i]
+		box := item.Bounds(r, d.Last)
+		if box.W == 0 {
+			continue
+		}
+		rgb := item.Style.RGB
+		color := ui.RGB(uint8(rgb>>16), uint8(rgb>>8), uint8(rgb))
+		border := dark
+		if rgb == 0 {
+			border = light
+		}
+		font.Size = item.FontSize
+		labels.Draw(&d.Layouts[i], box, item.Body, font, color, border, item.Style.Position != Scroll)
+	}
+}
+
+// The same text, size and alignment share metrics within a video viewport.
+// Cache only numeric geometry for the whole video. Shaped layouts
+// live with the active labels above.
+func (c Cue) MeasureKey() MeasureKey {
+	return MeasureKey{Body: c.Body, Size: c.Style.Size, Fixed: c.Style.Position != Scroll}
+}
+
+// Moving text depends only on the height. Fixed text can shrink or align
+// multiple lines to the available width. Keep at most one value per key.
+func (d *Overlay) CachedMeasure(key MeasureKey) (Metrics, bool) {
+	m, ok := d.Measures[key]
+	return m, ok && (!key.Fixed || m.FitWidth == d.Width)
+}
+
+func (d *Overlay) MeasureCue(c Cue) Metrics {
+	m, _ := d.measureWithStart(c, nil)
+	return m
+}
+
+func (d *Overlay) measureWithStart(c Cue, start *StartMetrics) (Metrics, ui.LabelLayout) {
+	var layout ui.LabelLayout
+	key := c.MeasureKey()
+	if m, ok := d.CachedMeasure(key); ok {
+		if _, ok := start.Lookup(c, key); ok {
+			delete(start.Entries, key)
+		}
+		return m, layout
+	}
+	m, prepared := start.Lookup(c, key)
+	if prepared {
+		delete(start.Entries, key)
+		delete(d.Prewarm.Prepared, key)
+	} else if m, prepared = d.Prewarm.Prepared[key]; prepared {
+		delete(d.Prewarm.Prepared, key)
+	} else {
+		layout = d.labels.NewLayout()
+		m = Measure(key, d.Width, d.Height, d.FontSize, layout.Extent)
+	}
+	// The player owns one cue list (at most 15,000 comments).
+	if d.Measures == nil {
+		d.Measures = make(map[MeasureKey]Metrics)
+	}
+	d.Measures[key] = m
+	return m, layout
+}
+
+func (d *Overlay) measureUncached(key MeasureKey) Metrics {
+	return Measure(key, d.Width, d.Height, d.FontSize, d.labels.Extent)
+}

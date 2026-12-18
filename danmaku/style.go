@@ -1,5 +1,5 @@
-// Package danmaku prepares and measures video comment overlays. Apps own
-// the layout, caches, playback clock and rendering.
+// Package danmaku prepares, places and paints video comment overlays.
+// Apps supply the filtered cues, viewport, font setting and media clock.
 package danmaku
 
 import (

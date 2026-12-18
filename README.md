@@ -1,10 +1,10 @@
 # niconico-mygo-shared
 
-[Niconeon](https://github.com/sh4869221b/niconeon) と [Niconico Desktop MyGo](https://github.com/sh4869221b/niconico-desktop-mygo) で同じ動作を保つための Go モジュールです。アカウント、履歴の保存、キャッシュの採用条件、弾幕の配置、画面操作は各アプリが管理します。
+[Niconeon](https://github.com/sh4869221b/niconeon) と [Niconico Desktop MyGo](https://github.com/sh4869221b/niconico-desktop-mygo) で共通処理を提供する Go モジュールです。アカウント、履歴の保存、キャッシュの採用条件、表示領域と設定、画面操作は各アプリが管理します。
 
 ## 接続方法
 
-初版のリリース対象は `github.com/sh4869221b/niconico-mygo-shared v0.1.0`、Go 1.27.4 以上です。Go の依存モジュールの `replace` は利用側に伝わらないため、MyGo もこの単一モジュールのパッケージとして提供します。
+弾幕配置を利用する場合は `github.com/sh4869221b/niconico-mygo-shared v0.2.0` 以降、Go 1.27.4 以上です。Go の依存モジュールの `replace` は利用側に伝わらないため、MyGo もこの単一モジュールのパッケージとして提供します。
 
 * 旧 `github.com/egoist/mygo` の require と replace を削除します。
 * Go ソースとテスト、CI、パッケージ作成時の `-X`、依存検査で同パスを `github.com/sh4869221b/niconico-mygo-shared/mygo` に置き換えます。サブパス `/ui`、`/ui/video`、`/transfer` と型名は同じです。例として製品版の指定は `-X github.com/sh4869221b/niconico-mygo-shared/mygo.production=1` です。
@@ -27,6 +27,16 @@
 * `danmaku.ParseStyle(commands []string) Style` の結果は `Position` (Scroll, Top, Bottom), `Size float32`, `RGB uint32` です。`danmaku.Cues(rows, func(r *timedComment) (string, int64, []string) { return r.Body, r.VposMs, r.Commands })` は `[]danmaku.Cue` (Body, Start, End, Style, Row) を返します。Start と End はミリ秒、Row は元の添字です。
 * `danmaku.Font(size float32) ui.Font`, `danmaku.Bounds(view, picture ui.Rect) ui.Rect`, `danmaku.Measure(key danmaku.MeasureKey, width, height float32, fontSize int, extent func(string, ui.Font, float32, bool) (float32, float32)) danmaku.Metrics` を提供します。MeasureKey は Body, Size, Fixed、Metrics は Width, Height, FontSize, FitWidth を持ちます。
 * `density.Step(duration time.Duration, columns int) time.Duration` と `density.Count(duration, step time.Duration, end density.End, n int, at func(int) time.Duration) density.Histogram` が秒単位の区間幅と件数を求めます。Histogram は Duration, Step, Counts, Peak と Interval(i) を持ちます。Desktop は 100 列で `density.IncludeEnd`、Niconeon は表示幅で列数を決め `density.ExcludeEnd` を使います。
+
+## 弾幕を描く
+
+各動画に 1 つの `danmaku.Overlay` を用意し、UI スレッドで使用します。設定値は `SetFontSize` で渡します。`Cues` が返す順序と元の行番号を保ったままアプリで NG を適用し、`Draw(ctx, rect, cues, ms, start)` に表示領域と映像の時刻を渡します。起動時の事前計測がなければ `start` は nil です。
+
+- シーク時の巻き戻しや時刻の飛びは自動検出します。明示的に再構築する場合は `RebuildActive` を呼びます。
+- 同じ動画の絞り込みを変えたら `Refilter`、取得結果を入れ替えたら `InvalidateLayout` を呼びます。同じ件数でも配置の再計算が必要です。
+- `Active` は描画順です。`Label.Row` は絞り込み前の元の行、`Label.Index` は絞り込み後の描画入力に対応します。投稿者の識別や操作は各アプリが担当します。
+
+[配置・再構築の検証と計測方法](danmaku/README.md)
 
 ## 検証
 

@@ -15,6 +15,8 @@
 | playback | playback.go と native_player.go の時刻表示、動画の表示範囲 |
 | density | comment_density.go と native_heatmap.go の区間計算と集計。対象の絞り込み、列数、終端の扱い、再集計のタイミング、描画はアプリ側で指定 |
 
+弾幕の配置、移動索引、表示時刻による再構築、文字領域の判定は [Niconeon #64](https://github.com/sh4869221b/niconeon/pull/64) を含む [38a76fd](https://github.com/sh4869221b/niconeon/tree/38a76fd37357abae4e95446a06390d18de5e9518) から移しました。一括描画、レイアウトの保持、先読みと起動時の計測結果の取り込みには [Desktop #210](https://github.com/sh4869221b/niconico-desktop-mygo/pull/210) を含む [7c44393](https://github.com/sh4869221b/niconico-desktop-mygo/tree/7c4439375764c7b8bd52715c82dfe5b71f164574) の処理と検証用データを使用しました。
+
 ## MyGo
 
 [MyGo v0.11.1](https://github.com/egoist/mygo/tree/a6b1443931c10e6308c5fec726ec9544ee54bba5) を基に [Desktop で改修したソース](https://github.com/sh4869221b/niconico-desktop-mygo/tree/e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac/dependencies/mygo) を利用しています。Copyright (c) 2026 MyGo contributors、[MIT ライセンス本文](mygo/LICENSE)。Desktop v0.4.19 時点の Git tree `fe092b3e7ccaacb41f988add71c026b75ba0c33d` から #220 の先頭フレーム再読み込み修正を取り込んだ `af9b08c80cb5e5f33319166aaf3b56739bba7386` です。
