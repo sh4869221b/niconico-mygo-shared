@@ -20,7 +20,7 @@
 * `bounded.Read(r io.Reader, length, limit int64) ([]byte, error)` は従来の readBounded と同様に上限超過の判定用に 1 バイト余分に読みます。
 * `comment.ReadBlocks(r io.Reader, length int64) ([][]byte, error)` は `comment.ResponseLimit` (8 MiB) 超過時に失敗します。通信エラーはアプリ側で変換します。行の保持数上限は `comment.Limit` (15000) です。
 * `comment.Hint(parts [][]byte) int`, `comment.Unmarshal(parts [][]byte, dst any, opts ...jsonv2.Options) error` で配列の初期容量と JSON の読み取りを共通化します。アプリのエンベロープと JSON オプションはそのまま使えます。
-* `comment.ReadArray(d *jsontext.Decoder, seen *bool, mode comment.Mode, read func() error) error` の重複は `comment.ErrRepeatedArray` です。Desktop は `comment.Compatible` を使って重複時に元データを再解析し、Niconeon は `comment.Strict` を使って重複と null 配列を拒否します。
+* `comment.ReadArray(d *jsontext.Decoder, seen *bool, mode comment.Mode, read func() error) error` の重複は `comment.ErrRepeatedArray` です。Desktop は `comment.Compatible` を使って重複時に元データを再解析し、Niconeon は `comment.Strict` を使って重複と null 配列を拒否します。ローカルファイルの読み込みでは、配列形式のエラー（`comment.ErrInvalid`、`comment.ErrRepeatedArray`）を既存のアプリ用エラーに変換し、コールバック独自のエラーは保持します。
 * 応答ごとに `comment.Decoder{Mode: comment.Strict}` または `comment.Decoder{Mode: comment.Compatible}` を用意します。`decoder.ReadRow(d *jsontext.Decoder, keep bool) (comment.Row, error)` の結果は `Body string`, `VposMs int64`, `Commands []string`, `UserID string`, `ID string`, `PostedAt time.Time`, `Incomplete bool` です。UserID はその場でアプリ固有の照合に使い、行全体を保存しないでください。Strict では欠落した必須フィールドがあると Body と UserID は空になります。履歴用 ID の検証とスレッド照合は各アプリで行います。
 * `comment.Normalize(body string, ms int64) string` が空の行を除外します。`comment.Sort(rows, func(r *timedComment) int64 { return r.VposMs })` で同時刻の順を維持します。
 * `playback.FormatTime(d time.Duration)`, `playback.FormatDuration(d time.Duration)`, `playback.FormatMinutes(s int)` は文字列を返します。`playback.VideoBounds(r ui.Rect, w, h int) ui.Rect` は映像の表示範囲を計算します。
@@ -30,7 +30,7 @@
 
 ## 検証
 
-Go 1.27.4 以上で、ワークスペースと cgo を無効にしてテストします。CI は Linux と Windows (x64, ARM64) で実行します。Windows では Media Foundation と WebView を使わない構成も確認します。
+Go 1.27.4 以上で、ワークスペースと cgo を無効にしてテストします。CI は Linux と Windows (x64, ARM64) で実行します。Windows では Media Foundation の動作と WebView を使わないビルドを確認し、x64 では WebView2 のテストも実行します。
 
 ```sh
 export CGO_ENABLED=0 GOWORK=off

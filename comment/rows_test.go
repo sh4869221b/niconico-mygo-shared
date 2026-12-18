@@ -90,6 +90,19 @@ func TestArrayPolicy(t *testing.T) {
 	}
 }
 
+func TestReadArrayErrors(t *testing.T) {
+	d := jsontext.NewDecoder(strings.NewReader("{}"))
+	var seen bool
+	if err := ReadArray(d, &seen, Strict, d.SkipValue); !errors.Is(err, ErrInvalid) {
+		t.Fatal("missing array error", err)
+	}
+	callbackErr := errors.New("app error")
+	d = jsontext.NewDecoder(strings.NewReader("[1]"))
+	if err := ReadArray(d, &seen, Strict, func() error { return callbackErr }); err != callbackErr {
+		t.Fatal("lost callback error", err)
+	}
+}
+
 func TestStrictRow(t *testing.T) {
 	dec := Decoder{Mode: Strict}
 	parse := func(input string) Row {

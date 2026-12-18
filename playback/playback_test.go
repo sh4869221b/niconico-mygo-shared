@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -20,7 +21,17 @@ func TestClock(t *testing.T) {
 
 func TestVideoBounds(t *testing.T) {
 	r := ui.Rect{X: 10, Y: 20, W: 640, H: 480}
-	if VideoBounds(r, 0, 100) != r || VideoBounds(r, 1920, 1080) != (ui.Rect{X: 10, Y: 80, W: 640, H: 360}) {
-		t.Error("picture fit")
+	if got := VideoBounds(r, 0, 100); got != r {
+		t.Errorf("invalid video changed bounds: %+v", got)
+	}
+	// ARM64 may fuse the multiply and subtract when centering a 1/3-scale
+	// picture. Compare within a fraction of a pixel while preserving the
+	// exact production calculation from both players.
+	got := VideoBounds(r, 1920, 1080)
+	t.Logf("scaled picture: %+v", got)
+	for _, delta := range []float32{got.X - 10, got.Y - 80, got.W - 640, got.H - 360} {
+		if !(math.Abs(float64(delta)) < 0.0001) {
+			t.Fatalf("picture fit: %+v", got)
+		}
 	}
 }

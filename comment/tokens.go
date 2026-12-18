@@ -24,7 +24,8 @@ var (
 	// ErrRepeatedArray lets a Compatible caller replay the original document
 	// using the ordinary decoder. Strict callers reject the response.
 	ErrRepeatedArray = errors.New("repeated comment array")
-	errInvalid       = errors.New("invalid comment data")
+	// ErrInvalid identifies a schema violation, distinct from callback errors.
+	ErrInvalid = errors.New("invalid comment data")
 )
 
 // ReadArray iterates over a single array. Each read must consume one element.
@@ -34,7 +35,7 @@ func ReadArray(d *jsontext.Decoder, seen *bool, mode Mode, read func() error) er
 		return ErrRepeatedArray
 	}
 	if mode == Strict && d.PeekKind() != '[' {
-		return errInvalid
+		return ErrInvalid
 	}
 	*seen = true
 	return array(d, read)
@@ -49,7 +50,7 @@ func array(d *jsontext.Decoder, read func() error) error {
 			return err
 		}
 	default:
-		return errInvalid
+		return ErrInvalid
 	}
 	for d.PeekKind() != ']' {
 		if err := read(); err != nil {
@@ -105,7 +106,7 @@ func (dec *Decoder) read(d *jsontext.Decoder, keep bool) error {
 		return nil
 	}
 	if first.Kind() != '{' {
-		return errInvalid
+		return ErrInvalid
 	}
 	var body, vpos, commands, user bool
 	for {
@@ -117,7 +118,7 @@ func (dec *Decoder) read(d *jsontext.Decoder, keep bool) error {
 			break
 		}
 		if t.Kind() != '"' {
-			return errInvalid
+			return ErrInvalid
 		}
 		field := t.String()
 		switch commentField(field) {
@@ -151,7 +152,7 @@ func (dec *Decoder) read(d *jsontext.Decoder, keep bool) error {
 		case "body":
 			kind := d.PeekKind()
 			if strict && body || kind != '"' && kind != 'n' {
-				return errInvalid
+				return ErrInvalid
 			}
 			body = true
 			if strict && kind == 'n' {
@@ -164,7 +165,7 @@ func (dec *Decoder) read(d *jsontext.Decoder, keep bool) error {
 			}
 		case "vposMs":
 			if strict && vpos {
-				return errInvalid
+				return ErrInvalid
 			}
 			vpos = true
 			v, e := d.ReadValue()
@@ -179,7 +180,7 @@ func (dec *Decoder) read(d *jsontext.Decoder, keep bool) error {
 			}
 		case "commands":
 			if strict && commands {
-				return errInvalid
+				return ErrInvalid
 			}
 			commands = true
 			if keep {
@@ -203,7 +204,7 @@ func (dec *Decoder) read(d *jsontext.Decoder, keep bool) error {
 func skipCommentCommands(d *jsontext.Decoder) error {
 	return array(d, func() error {
 		if k := d.PeekKind(); k != '"' && k != 'n' {
-			return errInvalid
+			return ErrInvalid
 		}
 		return d.SkipValue()
 	})
