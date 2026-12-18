@@ -1,0 +1,47 @@
+name: Shared library
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+env:
+  CGO_ENABLED: "0"
+  GOWORK: "off"
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go mod download
+      - run: go mod verify
+      - run: go mod tidy -diff
+      - run: git diff --exit-code -- go.mod go.sum
+      - run: go test -mod=readonly -count=1 ./...
+      - run: go vet -mod=readonly ./...
+      - name: Test native-only build
+        if: runner.os == 'Windows'
+        run: go test -mod=readonly -tags mygo_nowebview,mygo_noinspector ./danmaku ./playback ./mygo/ui ./mygo/ui/video
+      - name: Test WebView2
+        if: matrix.os == 'windows-latest'
+        run: go test -mod=readonly -tags mygo_webview_regression -v ./mygo
+      - name: Check source and module graph
+        if: runner.os == 'Linux'
+        run: |
+          git clone --no-checkout https://github.com/sh4869221b/niconico-desktop-mygo.git "$RUNNER_TEMP/desktop"
+          python3 tools/import-mygo.py "$RUNNER_TEMP/desktop"
+          cmp mygo/LICENSE third_party/mygo-LICENSE
+          go list -m all > "$RUNNER_TEMP/modules"
+          if grep -E 'github.com/(egoist/mygo|sh4869221b/niconico-desktop-mygo)| => ' "$RUNNER_TEMP/modules"; then exit 1; fi

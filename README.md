@@ -27,3 +27,20 @@
 * `danmaku.ParseStyle(commands []string) Style` の結果は `Position` (Scroll, Top, Bottom), `Size float32`, `RGB uint32` です。`danmaku.Cues(rows, func(r *timedComment) (string, int64, []string) { return r.Body, r.VposMs, r.Commands })` は `[]danmaku.Cue` (Body, Start, End, Style, Row) を返します。Start と End はミリ秒、Row は元の添字です。
 * `danmaku.Font(size float32) ui.Font`, `danmaku.Bounds(view, picture ui.Rect) ui.Rect`, `danmaku.Measure(key danmaku.MeasureKey, width, height float32, fontSize int, extent func(string, ui.Font, float32, bool) (float32, float32)) danmaku.Metrics` を提供します。MeasureKey は Body, Size, Fixed、Metrics は Width, Height, FontSize, FitWidth を持ちます。
 * `density.Step(duration time.Duration, columns int) time.Duration` と `density.Count(duration, step time.Duration, end density.End, n int, at func(int) time.Duration) density.Histogram` が秒単位の区間幅と件数を求めます。Histogram は Duration, Step, Counts, Peak と Interval(i) を持ちます。Desktop は 100 列で `density.IncludeEnd`、Niconeon は表示幅で列数を決め `density.ExcludeEnd` を使います。
+
+## 検証
+
+Go 1.27.4 以上で、ワークスペースと cgo を無効にしてテストします。CI は Linux と Windows (x64, ARM64) で実行します。Windows では Media Foundation と WebView を使わない構成も確認します。
+
+```sh
+export CGO_ENABLED=0 GOWORK=off
+go mod download
+go mod verify
+go mod tidy -diff
+go test -mod=readonly ./...
+go vet -mod=readonly ./...
+```
+
+MyGo の移植元を検証するには、Desktop の Git 履歴を含むクローンを用意して `python3 tools/import-mygo.py ../niconico-desktop-mygo` を実行します。現在の作業ツリーや main の内容に左右されず、固定したコミット内のツリーと突き合わせます。新規に生成する場合のみ、mygo ディレクトリがない状態で `--create` を指定します。
+
+[出典、移植した範囲および第三者のライセンス](NOTICES.md)
