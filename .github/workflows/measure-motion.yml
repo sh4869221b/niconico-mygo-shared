@@ -30,7 +30,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Compare single-pass and two-ended operation matching in the same player scenes
+      - name: Compare fixed captions followed by scrolling text using the same two players
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -49,7 +49,7 @@ jobs:
             $dir = Join-Path $env:RUNNER_TEMP 'paired'
             git worktree add --detach $src 5627af86202b7fd9c3cf64cb2917bcd1b4df0873
             if ($LASTEXITCODE) {throw 'Missing baseline'}
-            python "$harness/compare-operations.py" $app $local $src $dir
+            python "$harness/compare-caption.py" $app $local $src $dir
             if ($LASTEXITCODE) {throw 'Cannot create instrumentation'}
             Push-Location $src
             go test -mod=readonly -count=1 -run '^Test(Damage|GlyphDamage)' ./mygo/internal/scene
