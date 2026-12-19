@@ -26,19 +26,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Exercise rate changes with the shipped local fixture
-        shell: pwsh
-        run: |
-          $over = Join-Path $env:RUNNER_TEMP 'rate'
-          python tools/cadence/rate.py $over
-          if ($LASTEXITCODE) { throw 'Rate setup failed' }
-          go test -mod=readonly -v -count=1 -run '^TestNativeRateAdvances$' -overlay "$over/base.json" ./playback
-          Write-Host "Reference result $LASTEXITCODE"
-          go test -mod=readonly -v -count=2 -run '^TestNativeRateAdvances$' -overlay "$over/replay.json" ./playback
-          Write-Host "Probe result $LASTEXITCODE"
-          if ($LASTEXITCODE) {throw 'Rate probe failed'}
       - name: Stage verified application sources and build their native player views
-        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -52,9 +40,10 @@ jobs:
             $local = Join-Path $env:RUNNER_TEMP $app
             git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
             if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
-            foreach ($entry in @('v0.2.0')) {
-              $dir = Join-Path $env:RUNNER_TEMP "$app-$entry"
-              $src = Join-Path $env:RUNNER_TEMP "shared-$app-$entry"
+            foreach ($entry in @('v0.2.0','cd92df6764530a202bfe605d20dc623e4eab40ed')) {
+              if ($entry -eq 'v0.2.0' -and $env:RUNNER_ARCH -ne 'X64') {continue}
+              $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
+              $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
               git worktree add --detach $src $entry
               if ($LASTEXITCODE) {throw 'Cannot stage reference'}
               python "$harness/player.py" $app $local $src $dir

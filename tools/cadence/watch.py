@@ -28,6 +28,7 @@ put(gpu,src.replace(tag,tag+'''
    hc:=call(r.swapChain,17,uintptr(unsafe.Pointer(&count)))
    hs:=call(r.swapChain,16,uintptr(unsafe.Pointer(&s)))
    MotionPresent(now,count,s.present,s.refresh,s.sync,s.qpc,uint32(hc),uint32(hs))
+   observeSwap(r.swapChain)
  }
 ''')+'''
 var MotionCalling func()
@@ -52,6 +53,9 @@ import (
   "time"
   "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
 )
+func StartReport(t time.Time){d3d11.MotionEpoch=t}
+func StopReport(){d3d11.StopReport()}
+func ReadReport()[][8]int64{return d3d11.ReadReport()}
 func MotionCalling(fn func()){d3d11.MotionCalling=fn}
 var MotionBuilt func(time.Time,float32,int)
 func ObserveMotion(fn func(time.Time,uint32,uint32,uint32,uint32,int64,uint32,uint32)){
@@ -72,21 +76,6 @@ video="mygo/ui/video/mf_windows.go"
 src=(base/video).read_text(encoding="utf-8")
 token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"
 assert src.count(token)==1
-src=src.replace("if e.ex != 0 && uint32(callSetDouble(e.ex, engineExIsRateSupported, r)) == 0 {",'if MotionMode!="noquery" && e.ex != 0 && uint32(callSetDouble(e.ex,engineExIsRateSupported,r))==0 {')
-src=src.replace("result := callSetDouble(e.engine, engineSetPlaybackRate, r)","""
- result := callSetDouble(e.engine, engineSetPlaybackRate, r)
- if !failed(result) && MotionMode=="candidate" {
-   if runtime.GOARCH=="arm64" { callSetDouble(e.engine,engineSetPlaybackRate,r) }
-   MotionStatus=uint32(callSetDouble(e.engine,engineSetDefaultRate,r))
- }
- if !failed(result) && MotionMode=="aftercheck" && e.ex!=0 {
-    _=callSetDouble(e.ex,engineExIsRateSupported,r)
- }
- if !failed(result) && (MotionMode=="current"||MotionMode=="three") {
-    MotionStatus=uint32(callSetDouble(e.engine,engineSetPlaybackRate,r))
-    if MotionMode=="three"{MotionStatus=uint32(callSetDouble(e.engine,engineSetPlaybackRate,r))}
- }
- """)
 put(video,src.replace(token,token+"""
  MotionRate=callGetDouble(e.engine,23)
  MotionDefaultRate=callGetDouble(e.engine,21)
@@ -100,4 +89,5 @@ var MotionReady uintptr
 var MotionMode string
 var MotionStatus uint32
 """)
+put("mygo/internal/gpu/d3d11/reports_windows.go",pathlib.Path(__file__).with_name("sensor.go.in").read_text())
 (out/'overlay.json').write_text(json.dumps({"Replace":over}))

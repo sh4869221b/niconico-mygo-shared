@@ -1,0 +1,65 @@
+package d3d11
+
+import (
+	"time"
+	"unsafe"
+)
+
+var MotionEpoch time.Time
+var stopped chan struct{}
+var sampled chan [][8]int64
+
+// Observe changes to the compositor-reported PresentCount without blocking
+// the UI with a DwmFlush. The last negative and first positive observations
+// bracket the report. Neither one is the timestamp of the panel scan-out.
+func observeSwap(chain uintptr) {
+	if stopped != nil || MotionEpoch.IsZero() {
+		return
+	}
+	stopped = make(chan struct{})
+	sampled = make(chan [][8]int64, 1)
+	call(chain, 1)
+	go func() {
+		defer call(chain, 2)
+		var s struct {
+			present, refresh, sync, padding uint32
+			qpc, gpu                        int64
+		}
+		points := make([][8]int64, 0, 512)
+		clock := time.NewTicker(time.Millisecond)
+		defer clock.Stop()
+		previous := int64(0)
+		n := int64(0)
+		for {
+			select {
+			case <-stopped:
+				sampled <- points
+				return
+			case <-clock.C:
+				before := time.Since(MotionEpoch).Nanoseconds()
+				hr := call(chain, 16, uintptr(unsafe.Pointer(&s)))
+				after := time.Since(MotionEpoch).Nanoseconds()
+				n++
+				if uint32(hr) != 0 {
+					previous = 0
+					continue
+				}
+				if len(points) == 0 || points[len(points)-1][3] != int64(s.present) {
+					points = append(points, [8]int64{previous, before, after, int64(s.present), int64(s.refresh), int64(s.sync), s.qpc, n})
+				}
+				previous = before
+			}
+		}
+	}()
+}
+func StopReport() {
+	if stopped != nil {
+		close(stopped)
+	}
+}
+func ReadReport() [][8]int64 {
+	if stopped == nil {
+		return nil
+	}
+	return <-sampled
+}
