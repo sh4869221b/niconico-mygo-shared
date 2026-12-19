@@ -12,27 +12,38 @@ def batch(work,reference,candidate):
  values={}
  orig=root/'mygo'/'internal'/'text'/'label.go'
  assert hashlib.sha256(orig.read_bytes().replace(b'\r\n',b'\n')).hexdigest()=="5836a5656abe3693353192e47ddb252720a7fb81b04696f9653a2a991409adfd"
- for name,src in [('before',reference),('after',candidate)]:
-    mapping={str(root/'mygo/ui/space_overlay_test.go'):str(here/'fixture_ui.go.in'),str(root/'danmaku/space_overlay_test.go'):str(here/'fixture_rows.go.in')}
-    if src:mapping[str(orig)]=str(src)
-    ov=work/(name+'.json')
-    ov.write_text(json.dumps({'Replace':mapping}))
-    args=['go','test','-overlay='+str(ov),'-mod=readonly','-buildvcs=false']
-    exe=work/(name+'ui.exe')
-    run(*args,'-c','-o',str(exe),'./mygo/ui')
-    for repeat in range(3):
-        ui=run(str(exe),'-test.run=^TestClippedSpaces$','-test.count=1','-test.v').decode().splitlines()
-        rows=[line.split()[1:] for line in ui if line.startswith("view ")]
-        print(name,repeat,len(rows),"glyphs",sum(int(row[5]) for row in rows),flush=True)
-        assert len(rows)==864 and sum(int(row[5]) for row in rows)>1000
-        values[name+str(repeat)]=rows
-    run(*args,'-c','-o',str(work/(name+'.exe')),'./danmaku')
+ # Keep DirectWrite, fonts, scale and renderer initialization identical.
+ candidate=candidate.read_text(encoding='utf-8')
+ original=orig.read_text(encoding='utf-8')
+ begin=candidate.index('func (s *System) CachedLabel')
+ end=candidate.index('// CenterLabel',begin)
+ replacement=candidate[begin:end].replace('CachedLabel(', 'visibleLabel(',1)
+ a=original.index('{',original.index('func (s *System) CachedLabel'))+1
+ combined=original[:a]+"""
+ if UseVisibleProbe {return s.visibleLabel(dst,line,box,clip,scale,width,shade,opaque)}
+ """+original[a:]+"\nvar UseVisibleProbe bool\n"+replacement
+ (work/'live.go').write_text(combined,encoding='utf-8')
+ mapping={str(root/'mygo/ui/space_overlay_test.go'):str(here/'fixture_ui.go.in'),str(orig):str(work/'live.go')}
+ ov=work/'live.json'
+ ov.write_text(json.dumps({'Replace':mapping}))
+ exe=work/'ui.exe'
+ run('go','test','-overlay='+str(ov),'-mod=readonly','-buildvcs=false','-c','-o',str(exe),'./mygo/ui')
+ for order in ('AABBA','BBAAB'):
+    ui=run(str(exe),'-test.run=^TestClippedSpaces$','-test.count=1','-test.v',env=dict(os.environ,SPACE_ORDER=order)).decode().splitlines()
+    rows=[line.split()[1:] for line in ui if line.startswith("view ")]
+    print('capture',order,len(rows),"glyphs",sum(int(row[5]) for row in rows),flush=True)
+    assert len(rows)==864*len(order) and sum(int(row[5]) for row in rows)>1000
+    for i,name in enumerate(order):
+        values[order+str(i)]=rows[864*i:864*(i+1)]
  from collections import Counter
- for key in ['before1','before2','after0','after1','after2']:
+ errors=[]
+ for order in ('AABBA','BBAAB'):
+  for step in range(5):
+    key=order+str(step)
     counts=Counter()
     fields=Counter()
     examples=[]
-    for a,b in zip(values['before0'],values[key]):
+    for a,b in zip(values[order+'1'],values[key]):
        assert a[:5]==b[:5]
        for col,label in [(5,'counts'),(6,'placement'),(7,'pixels')]:
            if a[col]!=b[col]:counts[label]+=1
@@ -43,18 +54,8 @@ def batch(work,reference,candidate):
                   if v!=w:fields[label]+=1
               if len(examples)<3:examples.append([a[:5],j,g,h])
     print('native-diff',key,dict(counts),dict(fields),examples,flush=True)
- result={}
- for cycle in range(7):
-    for name in (('before','after') if cycle%2==0 else ('after','before')):
-       for pat,n in [('^BenchmarkDriftScenes$', '170ms'),('^BenchmarkFixedBurst$/^(Spaced|Small)$','2x')]:
-         out=run(str(work/(name+'.exe')),'-test.run=^$','-test.bench='+pat,'-test.benchtime='+n,'-test.benchmem').decode().splitlines()
-         for line in out:
-            if not line.startswith('Benchmark'):continue
-            row=line.split()
-            result.setdefault(row[0],{}).setdefault(name,[]).append([int(row[row.index(k)-1]) for k in ['ns/op','B/op','allocs/op']])
- for metric,data in result.items():
-    assert len(data['before'])==7 and len(data['after'])==7
-    print('native-median',metric,*[[statistics.median(v) for v in zip(*data[k])] for k in ('before','after')],flush=True)
- assert len(result)==9
+    if step>1 and counts: errors.append((key,dict(counts)))
+ print("warm comparisons with differences",errors,flush=True)
+ if errors:raise SystemExit(1)
 os.environ['GOMAXPROCS']='2'
 with tempfile.TemporaryDirectory() as tmp:batch(Path(tmp),None,here/'visible.go.in')

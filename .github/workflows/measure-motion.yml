@@ -26,7 +26,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Check glyph order, position and rendered pixels on synthetic captions
+      - name: Compare both painting paths in one process including reference-only replays
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
