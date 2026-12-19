@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==2 and [t[1] for t in targets]==['v0.2.3','05a0070aa797b78baefb3767327734e4462f9318']
+assert len(targets)==2 and [t[1] for t in targets]==['regular','keep']
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -57,7 +57,7 @@ def run(fps,rate,mode,variant,method):
     name=f"{app}-{ref}-{fps}-{rate}-{mode}-{variant}-{method}"
     exe=[player,str(Path(__file__).resolve().parent/(str(fps)+".mp4")),str(rate),mode,variant]
     try:
-        r=subprocess.run(exe,env={**os.environ,'SPEED_METHOD':method,'DXGI_OBSERVE':'1' if variant.startswith('watch') else '0'},capture_output=True,timeout=20)
+        r=subprocess.run(exe,env={**os.environ,'SPEED_METHOD':method,'MEASURE_RUNS':ref,'DXGI_OBSERVE':'1' if variant.startswith('watch') else '0'},capture_output=True,timeout=20)
         if r.stderr:print("warning",name,r.returncode,r.stderr.decode("utf-8","replace")[:1200],flush=True)
         data=json.loads(r.stdout)
         frames=data["frames"]
@@ -106,6 +106,8 @@ def run(fps,rate,mode,variant,method):
             for low,high in [(1300,2100),(2100,3100),(3100,4450)]:
                 segment=[z for z in matched if low<=z["OverlayMS"]<high]
                 if segment:costs["bands"][str(low)]=[len(segment),dist([z["Glyphs"] for z in segment])[1],dist([stamps[z["DrawBegin"]][1]/1e6 for z in segment])[1]]
+            costs["batches"]=dist([z["Batches"]for z in timed])
+            costs["batchesDense"]=dist([z["Batches"]for z in timed if z["OverlayMS"]>=3100])
             print("phase",name,json.dumps(costs,separators=(",",":")),flush=True)
             stats["warp"]=list(set(z["Software"] for z in timed if z["ReturnQPC"]>0))
             changes=[]
@@ -127,7 +129,7 @@ def run(fps,rate,mode,variant,method):
         if variant=="seek":
             if not all(k in stages for k in ("1","2","3","4","5")):return False
             return abs(stages["4"][4]-2)<0.15 and abs(stages["5"][4]-1)<0.15
-        return stats["frames"]>2 and abs(stages["1"][4]-rate)<0.15
+        return stats["warp"]==[True] and stats["frames"]>2 and abs(stages["1"][4]-rate)<0.15
     except Exception as e:
         print("error",name,str(e),flush=True)
         return False
@@ -136,15 +138,15 @@ def compare(fps,rate,mode,variant,reverse,offset=0):
     for player,ref in (targets[offset:]+targets[:offset])[::(-1 if reverse else 1)]:
         if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
 
-# Published library and a pinned candidate on the Dec 19 application tags. Counterbalance order.
+# Same binary with alternate use of existing WARP shaders. Counterbalance order.
 for cycle in range(4 if platform=="X64" else 3):
-    for i,(fps,kind) in enumerate((("30hd","L"),("60hd","L"),("30hd","H"),("60hd","H"),("60hd","T"),("60hd","S"))):
+    for i,(fps,kind) in enumerate((("30hd","L"),("60hd","L"),("30hd","H"),("60hd","H"),("60hd","M"),("60hd","T"),("60hd","S"),("60hd","W"))):
         methods=("watch",)
         if fps=="60hd" and kind in ("L","H") and platform=="X64":
             methods=("watch","quiet") if (cycle+i)%2==0 else ("quiet","watch")
         for method in methods:
             compare(fps,2,kind,method+str(cycle),(cycle+i+(method=="quiet"))%2==1)
-    for i,kind in enumerate(("L","H","T","W","S")):
+    for i,kind in enumerate(("L","H","M","W","S")):
         compare("60hd",1,kind,"watch"+str(cycle),(cycle+i)%2==1)
 for fps in ("30hd","60hd"):
     compare(fps,2,"L","seek",fps=="30hd")
