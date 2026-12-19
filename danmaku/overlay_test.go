@@ -233,3 +233,59 @@ func TestScrollingBurstReservesOnceOnAdvance(t *testing.T) {
 		})
 	}
 }
+
+// The scrolling wave starts a second before the fixed captions recorded
+// at the same time. Account for those captions without admitting them early.
+func TestScrollingBurstWithPendingCaptions(t *testing.T) {
+	const base = 2 * (64 + 64*4)
+	for _, tc := range []struct {
+		name          string
+		fixed, moving int
+		body          string
+		extra         int
+	}{
+		{"mixed", 8, 6, "左　右", 8*4 + 6},
+		{"fixed only", 8, 0, "左　右", 8 * 4},
+		{"mostly scrolling", 1, 8, "左　右", 0},
+		{"large second wave", 41, 0, "左　右", 0},
+		{"below burst threshold", 63, 0, "字", 63 * 2},
+		{"independent burst", 64, 0, "字", 0},
+		{"long captions", 1, 0, strings.Repeat("歌", 48), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rows []timedComment
+			for range 64 {
+				rows = append(rows, timedComment{Body: "先", VposMs: 1800},
+					timedComment{Body: "a　bcd", VposMs: 3100})
+			}
+			for range tc.fixed {
+				rows = append(rows, timedComment{Body: tc.body, VposMs: 3100, Commands: []string{"ue"}})
+			}
+			for range tc.moving {
+				rows = append(rows, timedComment{Body: "次", VposMs: 3450})
+			}
+			// Beyond the lookahead, even a long caption must not affect the hint.
+			rows = append(rows, timedComment{Body: strings.Repeat("歌", 48), VposMs: 3134, Commands: []string{"shita"}})
+			cues := makeDanmakuCues(rows)
+			var d Overlay
+			ms := int64(1900)
+			rec := ui.NewRecorder(func(c *ui.Context) {
+				d.Draw(c, ui.Rect{W: 960, H: 540}, cues, ms, nil)
+			}, ui.RecorderOptions{Width: 960, Height: 540})
+			defer rec.Close()
+			rec.Frame(0)
+			ms = 2100
+			rec.Frame(100 * time.Millisecond)
+			ms = 2133
+			rec.Frame(117 * time.Millisecond)
+			if d.glyphEstimate != base+tc.extra || len(d.Active) != 128 || d.Next != 128 {
+				t.Fatalf("hint %d, want %d; active %d, next %d", d.glyphEstimate, base+tc.extra, len(d.Active), d.Next)
+			}
+			ms = 3100
+			rec.Frame(600 * time.Millisecond)
+			if want := 128 + tc.moving + tc.fixed; len(d.Active) != want || d.Next != want {
+				t.Fatalf("active %d, next %d, want %d", len(d.Active), d.Next, want)
+			}
+		})
+	}
+}
