@@ -180,7 +180,9 @@ func Reshaped(s *Scene, op *Op) bool {
 		}
 	}
 	if start >= 0 && start <= end && int(end) <= len(s.Glyphs) {
-		for _, g := range s.Glyphs[start:end] {
+		glyphs := s.Glyphs[start:end]
+		for i := range glyphs {
+			g := &glyphs[i]
 			if g.Transform.Set && !g.Transform.moves() {
 				return true
 			}

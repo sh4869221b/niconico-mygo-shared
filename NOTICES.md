@@ -60,3 +60,5 @@
 [Windows の文字画像の更新処理](tools/d3d11-atlas.patch) は `internal/gpu/d3d11/d3d11.go` と `internal/scene/atlas.go` に適用し、`internal/gpu/d3d11/atlas_windows_test.go` を追加します。D3D11 の描画元が切り替わるときと再配置時には画像全体を転送し、サイズが同じならテクスチャを再利用します。
 
 [サブピクセル文字の部分再描画](tools/subpixel-damage.patch) は `internal/scene/damage.go` に適用し、`internal/raster/damage_test.go` を追加します。文字の再描画が必要かどうかを、その文字が参照する画像の更新範囲で判定します。
+
+[文字の再描画範囲を調べる処理の変更](tools/glyph-damage.patch) は `internal/scene/damage.go` と `internal/scene/transform.go` に適用し、`internal/scene/damage_test.go` を追加します。字形の境界と変形の有無を一度の走査で確認します。
