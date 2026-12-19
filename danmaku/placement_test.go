@@ -252,6 +252,32 @@ func TestDanmakuLaterFixedAvoidsMoving(t *testing.T) {
 	}
 }
 
+func TestScrollIndexBetweenFixedGroups(t *testing.T) {
+	const group = 64
+	items := make([]plannedComment, 2*group+2)
+	for i := range items {
+		pos, at, life := Top, int64(100), FixedLifetime
+		if i == group || i == group+1 {
+			pos, at, life = Scroll, int64(300+i-group), ScrollLifetime
+		} else if i > group+1 {
+			pos, at = Bottom, 1000
+		}
+		items[i] = plannedComment{position: pos, Box: Box{Start: at, End: at + life, Width: 76, Height: 24}}
+	}
+	want := individualPositions(640, 360, items)
+	d, cues := measuredOverlay(640, 360, items)
+	for i, c := range cues {
+		if got := d.placeCue(cues, i, d.MeasureCue(c), nil); got != want[i].Box {
+			t.Fatalf("row %d: indexed %+v, individual %+v", i, got, want[i].Box)
+		}
+	}
+	for _, index := range d.placement.moving {
+		if index.base != group || len(index.clearAt) != 2 {
+			t.Fatalf("moving index includes fixed rows: base %d, length %d", index.base, len(index.clearAt))
+		}
+	}
+}
+
 func TestDanmakuIndexAfterSeek(t *testing.T) {
 	var items []plannedComment
 	for i := range 480 {

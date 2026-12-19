@@ -130,6 +130,54 @@ func TestDanmakuHistoryPlaybackAndSeek(t *testing.T) {
 	t.Logf("mixed playback and cold seeks match around %d cuts: %v", len(playing.placement.cuts), playing.placement.cuts)
 }
 
+func TestPlacementCutsByExpiry(t *testing.T) {
+	var rows []timedComment
+	add := func(ms int64, commands ...string) {
+		for range placementHistory {
+			rows = append(rows, timedComment{Body: "字幕", VposMs: ms, Commands: commands})
+		}
+	}
+	// The first fixed group enters after the moving group but expires
+	// before it. The group at 4000 starts exactly at a cut. A long gap
+	// then resets the history without an extra cut at 7000.
+	add(500, "ue")
+	add(1000)
+	add(4000, "shita")
+	// Both groups expire together. Counting each independently could
+	// produce two cuts at 20000 instead of one.
+	add(17000)
+	add(17000, "ue")
+	rows = append(rows, timedComment{Body: "最後", VposMs: 20500, Commands: []string{"shita"}})
+	if got, want := placementCuts(makeDanmakuCues(rows)), []int64{3500, 4000, 20000}; !slices.Equal(got, want) {
+		t.Fatalf("cuts %v, want %v", got, want)
+	}
+}
+
+func TestFixedPriorityWindowAcrossSeeks(t *testing.T) {
+	cues := benchmarkCues(false, false)
+	var moving []int
+	for i, cue := range cues {
+		if cue.Style.Position == Scroll {
+			moving = append(moving, i)
+		}
+	}
+	p := placement{cut: 3500}
+	for _, n := range []int{0, 10, 24, 170, 510, 45, 312, 37, len(moving) - 1, 0} {
+		i := moving[n]
+		var want []int
+		for j := i + 1; j < len(cues) && cues[j].Start < cues[i].End; j++ {
+			if cues[j].Style.Position != Scroll && cues[j].End > p.cut {
+				want = append(want, j)
+			}
+		}
+		got := p.fixedPath(cues, i)
+		if !slices.Equal(got, want[:min(MeasuresPerFrame, len(want))]) ||
+			!slices.Equal(p.fixedOrder, want[:min(MeasuresPerFrame+1, len(want))]) {
+			t.Fatalf("moving row %d: reserved %v, indexed %v, all crossings %v", i, got, p.fixedOrder, want)
+		}
+	}
+}
+
 // A whole burst can be inside a moving cue's path before any of its
 // fixed labels are due, even beyond the speculative time horizon.
 func TestDanmakuFixedReservationBudget(t *testing.T) {
@@ -171,6 +219,14 @@ func TestDanmakuFixedReservationBudget(t *testing.T) {
 		}
 		if len(d.Measures) != want || len(d.Prewarm.Prepared) != 0 {
 			t.Fatalf("%+v: measured %d, prepared %d", tc, len(d.Measures), len(d.Prewarm.Prepared))
+		}
+		if n := len(d.placement.fixedOrder); n != MeasuresPerFrame+1 || d.placement.fixedScanned != tc.moving+n {
+			t.Fatalf("%+v: indexed %d future fixed rows after scanning %d entrances", tc, n, d.placement.fixedScanned)
+		}
+		for _, index := range d.placement.moving {
+			if len(index.clearAt) > tc.moving {
+				t.Fatalf("%+v: allocated %d moving buckets before a fixed burst", tc, len(index.clearAt))
+			}
 		}
 		for j, b := range d.placement.boxes[tc.moving:] {
 			if (b.End != 0) != (j < MeasuresPerFrame) {
