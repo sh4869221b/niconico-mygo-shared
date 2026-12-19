@@ -155,3 +155,32 @@ func TestCompatibleRow(t *testing.T) {
 		t.Fatal(first, second)
 	}
 }
+
+func TestInvalidCommandsDoNotAffectLaterRows(t *testing.T) {
+	// In compatible mode null leaves a string unchanged. A failed decode
+	// may already have populated slots for the next retained row.
+	for _, bad := range []string{
+		`{"commands":["ue",1]}`,
+		`{"commands":["ue","red","small","184",{}]}`,
+	} {
+		var dec Decoder
+		read := func(input string) (Row, error) {
+			d := jsontext.NewDecoder(strings.NewReader(input), json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
+			return dec.ReadRow(d, true)
+		}
+		first, err := read(`{"commands":["shita"]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := read(bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+		next, err := read(`{"commands":[null,null,null,null]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(first.Commands, []string{"shita"}) || !slices.Equal(next.Commands, []string{"", "", "", ""}) {
+			t.Errorf("after %s: earlier row %q, later row %q", bad, first.Commands, next.Commands)
+		}
+	}
+}

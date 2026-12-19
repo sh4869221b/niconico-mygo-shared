@@ -253,6 +253,9 @@ func (dec *Decoder) readCommands(d *jsontext.Decoder, dst *[]string) error {
 	}
 	*dst = dec.commands[:0:common]
 	if err := jsonv2.UnmarshalDecode(d, dst); err != nil {
+		// Null may leave an element untouched under v1 semantics.
+		// Discard any partial writes before these slots are reused.
+		clear(dec.commands[:common])
 		return err
 	}
 	if n := len(*dst); n <= common {
