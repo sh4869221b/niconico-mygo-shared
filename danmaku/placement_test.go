@@ -677,6 +677,43 @@ func TestLeastOverlapMirroredRounding(t *testing.T) {
 	}
 }
 
+// Fractional boundaries on an eighth-pixel grid let the test score every
+// possible minimum independently of the scan. The first minimum wins.
+func TestLeastOverlapFractionalEdges(t *testing.T) {
+	const height = 8
+	bands := []verticalBand{
+		{-0x1p-16, 2}, {0, 3.125}, {0.25, 4}, {1, 8.125},
+		{2, 4.125}, {3.125, 5}, {4.125, 7.75}, {6, 8},
+	}
+	var p placement
+	for mask := 0; mask < 1<<len(bands); mask++ {
+		p.edges = p.edges[:0]
+		p.addBand(0.125, 7.375, false)
+		for i, b := range bands {
+			if mask&(1<<i) != 0 {
+				p.addBand(b.top, b.bottom, true)
+			}
+		}
+		for _, h := range []float32{0.125, 2, 3.125, 4, 5.75, 8} {
+			best, least := float32(0), float32(height*len(bands)+1)
+			for y := float32(0); y <= height-h; y += 0.125 {
+				cost := float32(0)
+				for i, b := range bands {
+					if mask&(1<<i) != 0 {
+						cost += max(0, min(y+h, b.bottom)-max(y, b.top))
+					}
+				}
+				if cost < least {
+					best, least = y, cost
+				}
+			}
+			if y := p.leastOverlap(h, height-h); y != best {
+				t.Fatalf("mask %08b height %g: got y=%g, want %g", mask, h, y, best)
+			}
+		}
+	}
+}
+
 func TestFixedRunKeepsOptionalMargin(t *testing.T) {
 	// Adding a fixed caption cancels a hard boundary at y=40. The
 	// optional margin of a moving label still begins there.

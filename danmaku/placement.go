@@ -417,29 +417,41 @@ func (p *placement) leastOverlap(h, limit float32) float32 {
 	var slope int32
 	var cost, lowest float64 // relative to cost at zero
 	edges := p.edges
-	for top, bottom := 0, 0; top < len(edges); {
-		var e overlapEdge
-		if bottom < len(edges) && edges[bottom].Y-h <= edges[top].Y {
-			e = edges[bottom]
-			e.Y -= h
+	// Events at or before zero only set the initial slope. This
+	// includes slightly negative edges after bottom reflection.
+	top, bottom := 0, 0
+	for bottom < len(edges) && edges[bottom].Y <= h {
+		slope += edges[bottom].delta
+		bottom++
+	}
+	for top < len(edges) && edges[top].Y <= 0 {
+		slope -= edges[top].delta
+		top++
+	}
+	for top < len(edges) {
+		y, change := edges[top].Y, -edges[top].delta
+		if bottom < len(edges) && edges[bottom].Y-h <= y {
+			y, change = edges[bottom].Y-h, edges[bottom].delta
 			bottom++
 		} else {
-			e = edges[top]
-			e.delta = -e.delta
 			top++
 		}
-		if e.delta == 0 {
+		if change == 0 {
 			continue
 		}
-		y := min(limit, max(0, e.Y))
+		if y >= limit {
+			// No later event can affect the visible interval.
+			cost += float64(slope) * (float64(limit) - float64(prev))
+			if cost < lowest {
+				return limit
+			}
+			break
+		}
 		cost += float64(slope) * (float64(y) - float64(prev))
 		if cost < lowest {
 			best, lowest = y, cost
 		}
-		if y == limit {
-			break
-		}
-		slope += e.delta
+		slope += change
 		prev = y
 	}
 	return best
