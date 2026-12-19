@@ -1,0 +1,77 @@
+"""Run the release players' own code in disposable, pinned worktrees."""
+import json, pathlib, subprocess, sys, os
+from pathlib import Path
+here=Path(__file__).resolve().parent
+app,copy,shared,temp=sys.argv[1:5]
+work=Path(temp).resolve()
+copy=Path(copy).resolve()
+shared=Path(shared).resolve()
+work.mkdir(parents=True,exist_ok=True)
+subprocess.run([sys.executable,str(here/"watch.py"),str(shared),str(work)],check=True)
+mf=work/"mf_windows.go"
+src=mf.read_text().replace("e.pausedSeek.transferred(pts)","MotionVideoPTS=100*pts; e.pausedSeek.transferred(pts)")+"\nvar MotionVideoPTS int64\n"
+mf.write_text(src)
+s=(here/"main_windows.go").read_text()
+s=s.replace('"github.com/sh4869221b/niconico-mygo-shared/danmaku"','"testing"\n "sort"')
+s=s.replace('func main() {','func TestMain(_ *testing.M) {')
+s=s.replace('func rows(mode string) []danmaku.Cue {','func rows(mode string) []timedComment {')
+s=s[:s.index('return danmaku.Cues(list')] + ''' result:=make([]timedComment,0,len(list))
+for _,r:=range list{result=append(result,timedComment{Body:r.Body,VposMs:r.At,Commands:r.Cmd})}
+sort.SliceStable(result,func(i,j int)bool{return result[i].VposMs<result[j].VposMs})
+return result
+}
+
+''' + s[s.index('type point struct'):];s=s.replace('type point struct {','type point struct {\n Stage int\n OverlayMS int64')
+s=s.replace('cues := rows(os.Args[3])','messages:=rows(os.Args[3]); cues:=makeDanmakuCues(messages)')
+if app=='n':
+ setup='''a:=newApplication()
+ pp:=a.replace(stream,"temporary.mp4",false)
+ pp.cues=cues
+ overlay:= &pp.danmaku
+ draw:=func(c *ui.Context){ui.Column(c).Fill().Children(func(){pp.drawVideo(c)})}
+ change:=func(value float64){if !pp.setRate(value){fail=fmt.Errorf("rejected: %s",pp.rateNotice);stop()}}
+ toggle:=pp.toggle
+ seek:=pp.seek'''
+else:
+ setup='''stream.PrepareStart(0)
+ n:=&nativePlayer{stream:stream,recorded:true,showComments:true,stagedComments:&nativeCommentData{rows:messages,cues:cues}}
+ p:=&playerWindow{native:n}
+ a:=&browser{player:p}
+ overlay:= &n.danmaku
+ draw:=func(c *ui.Context){a.drawPlayer(p,c)}
+ change:=func(value float64){n.setPlaybackRate(value);if n.playbackRateNotice!=""{fail=fmt.Errorf("rejected: %s",n.playbackRateNotice);stop()}}
+ toggle:=n.togglePlayback
+ seek:=func(at time.Duration){n.seek(at,"keyboard")}'''
+s=s[:s.index('		stream.SetVolume(0)')]+setup+'''
+ stream.SetVolume(0)
+ stage:=0
+ var changed time.Time
+ advance:=func(){stage++;changed=time.Now()}
+ '''+s[s.index('		ui.MotionBuilt ='):]
+s=s.replace('video.MotionMode = mode','video.MotionMode = os.Getenv("SPEED_METHOD")')
+s=s.replace('view := ui.Video(c, stream).Fill().Fit(ui.Contain).Background(ui.RGB(0, 0, 0))','draw(c)')
+s=s[:s.index('			if !initialized')]+'''            if !initialized && !stream.Preparing() && stream.Position()>=750*time.Millisecond {
+               change(rate)
+               initialized=true
+               advance()
+            }
+ '''+s[s.index('			r := ui.Rect{}'):]
+s=s.replace('PTS: lastPTS','PTS:video.MotionVideoPTS,Stage:stage,OverlayMS:overlay.Last').replace('overlay.Draw(c, r, cues, ms, nil)','').replace('a.Box.X(ms, r.W)','a.Box.X(overlay.Last,overlay.Width)').replace('ms := p.Milliseconds()','').replace('Width: r.W,','Width: overlay.Width,')
+s=s[:s.index('			rev, now :=')] + '''            if mode=="seek" {
+               switch stage{
+               case 1:if p>=1800*time.Millisecond{toggle();advance();c.After(40*time.Millisecond)}
+               case 2:if time.Since(changed)>350*time.Millisecond{seek(3*time.Second);advance()};c.After(40*time.Millisecond)
+               case 3:if time.Since(changed)>600*time.Millisecond{toggle();advance()};c.After(40*time.Millisecond)
+               case 4:if p>=4200*time.Millisecond{change(1);advance()}
+               case 5:if p>=5500*time.Millisecond{stop()}
+               }
+            }else if p>=4500*time.Millisecond{stop()}
+			if len(records)>1800{stop()}
+''' + s[s.index('		})})'):]
+s=s.replace('video.SetMeasure58Trace(nil)','').replace('time.AfterFunc(8*time.Second','time.AfterFunc(10*time.Second')
+dest=work/'player_test.go'
+dest.write_text(s,encoding='utf-8')
+overlay=work/'overlay.json'
+repl=json.loads(overlay.read_text())
+repl['Replace'][str(copy/'shared_player_test.go')]=str(dest)
+overlay.write_text(json.dumps(repl))

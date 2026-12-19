@@ -23,37 +23,42 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: false
-      - name: Play local generated test clips and report frame statistics
+      - name: Stage verified application sources and build their native player views
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:RUNNER_ARCH -eq 'X64') {
-            $tool = Join-Path $env:RUNNER_TEMP 'PresentMon.exe'
-            Invoke-WebRequest 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe' -OutFile $tool
-            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $tool).Hash
-            if ($hash -ne '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a') { throw 'Unexpected PresentMon digest' }
-          }
           $harness = Join-Path $PWD 'tools/cadence'
-          foreach ($entry in @('v0.2.0','v0.2.1')) {
-            if ($entry -eq 'v0.2.0' -and $env:RUNNER_ARCH -ne 'X64') {continue}
-            $dir = Join-Path $env:RUNNER_TEMP $entry
-            $src = Join-Path $dir 'source'
-            git worktree add --detach $src $entry
-            if ($LASTEXITCODE) { throw 'Cannot stage reference' }
-            python "$harness/watch.py" $src $dir
-            if ($LASTEXITCODE) { throw 'Trace setup failed' }
-            Push-Location $src
-            go build -mod=readonly -buildvcs=false -overlay "$dir/overlay.json" -tags mygo_noinspector,mygo_nowebview,mygo_measure58 -o "$dir/sharedOverlayTiming.exe" "$harness/main_windows.go"
-            if ($LASTEXITCODE) { throw 'Timing build failed' }
-            Pop-Location
-            if ($env:RUNNER_ARCH -eq 'X64') {
-              python "$harness/display.py" "$dir/sharedOverlayTiming.exe" $entry $tool
-              if ($LASTEXITCODE) { throw 'Sampling failed' }
+          foreach ($item in @(
+            @{app='d'; repo='niconico-desktop-mygo'; tag='v0.4.21'; hash='a944815c8c2dece6d3b9b1b6831138e349d98856'},
+            @{app='n'; repo='niconeon'; tag='v0.1.19'; hash='52ba4959de10a16c8ff3e2bb54bfe57e9aee9c12'}
+          )) {
+            $app = $item.app
+            if ($app -eq 'n' -and $env:RUNNER_ARCH -ne 'X64') {continue}
+            $local = Join-Path $env:RUNNER_TEMP $app
+            git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
+            if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
+            foreach ($entry in @('v0.2.0')) {
+              $dir = Join-Path $env:RUNNER_TEMP "$app-$entry"
+              $src = Join-Path $env:RUNNER_TEMP "shared-$app-$entry"
+              git worktree add --detach $src $entry
+              if ($LASTEXITCODE) {throw 'Cannot stage reference'}
+              python "$harness/player.py" $app $local $src $dir
+              if ($LASTEXITCODE) {throw 'Trace setup failed'}
+              Push-Location $local
+              $modfile = Join-Path $dir player.mod
+              Copy-Item go.mod $modfile
+              Copy-Item go.sum (Join-Path $dir player.sum)
+              go mod edit "-modfile=$modfile" "-replace=github.com/sh4869221b/niconico-mygo-shared=$src"
+              if ($LASTEXITCODE) {throw 'Cannot configure test build'}
+              $flags = @()
+              if ($app -eq 'n') {$flags += '-tags=mygo_noinspector'}
+              go test -c -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/overlay.json" @flags -o "$dir/releasePlayerProbe.exe" .
+              if ($LASTEXITCODE) {throw 'Timing build failed'}
+              if ((git status --porcelain)) {throw 'Unexpected consumer change'}
+              Pop-Location
+              python "$harness/run-player.py" "$dir/releasePlayerProbe.exe" $app $entry $env:RUNNER_ARCH
+              if ($LASTEXITCODE) {throw 'Playback probe failed'}
             }
-            if ($entry -eq 'v0.2.1') {
-              python "$harness/arm.py" "$dir/sharedOverlayTiming.exe" $entry
-            }
-            if ($LASTEXITCODE) { throw 'Sampling failed' }
           }
