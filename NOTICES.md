@@ -29,6 +29,8 @@
 
 [ラベル描画の修正](tools/label-scratch.patch) は `internal/text/label.go` と `internal/text/label_test.go` に適用します。空白など、塗りと縁取りのどちらにも画素がない文字が描画用の作業領域を消費しないようにします。
 
+[長いラベルの描画の修正](tools/long-label.patch) は `ui/runtime.go`、`ui/text_label.go`、`ui/text_label_test.go` に適用します。長いラベルがある場合に限り、最大 255 字形分の作業領域をビューごとに確保して再利用します。
+
 ## ビルドに関連する通知
 
 [third_party/](third_party/) の本文は Niconeon v0.1.13 の同名ファイルです。アプリの配布時は使用したツールチェーンとモジュールのバージョンに合わせて同梱してください。

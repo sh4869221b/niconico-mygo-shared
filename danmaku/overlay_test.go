@@ -66,8 +66,8 @@ func TestFixedBurstGlyphHint(t *testing.T) {
 }
 
 func TestOppositeCaptionAdjustmentsKeepScratch(t *testing.T) {
-	// Each pair still needs 48 runes in total. Its last label can
-	// temporarily use 64 slots before the painter drops spaces.
+	// Each pair still needs 48 visible runes in total. Keep the
+	// usual margin for clipping even when the adjustments cancel.
 	rows := make([]timedComment, 64)
 	bodies := []string{strings.Repeat("い", 46), "左" + strings.Repeat("　", 62) + "右"}
 	for i := range rows {

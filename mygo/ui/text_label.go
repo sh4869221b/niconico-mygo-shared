@@ -166,7 +166,15 @@ func (labels *LabelPainter) paintCachedLabel(l *text.Layout, r Rect, fill Color,
 		return false
 	}
 	shade := text.ShadeOf(fill.R, fill.G, fill.B)
-	scratch := &labels.scratch
+	scratch := labels.scratch[:]
+	if len(l.Runes) > len(scratch) {
+		// Reuse one larger buffer on this view's UI thread. Its entries
+		// hold no text or font pointers. Each line end must fit in a byte.
+		if p.rt.labelScratch == nil {
+			p.rt.labelScratch = make([]text.LabelGlyph, math.MaxUint8)
+		}
+		scratch = p.rt.labelScratch
+	}
 	var ends [capacity]uint8
 	var join bool
 	glyphs := scratch[:0]
