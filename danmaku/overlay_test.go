@@ -125,3 +125,65 @@ func TestStartMetricsRefitAfterWidthChange(t *testing.T) {
 		})
 	}
 }
+
+func TestScrollingBurstReservesOnceOnAdvance(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		older, moving int
+		next          string
+		want          int
+	}{
+		{"overlap", 4, 64, "advance", 2 * (4 + 2*64)},
+		{"later", 4, 64, "pause", 2 * (4 + 2*64)},
+		{"small", 4, 63, "advance", 0},
+		{"small relative to older group", 257, 64, "advance", 0},
+		{"seek", 4, 64, "seek", 0},
+		{"rewind", 4, 64, "rewind", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rows []timedComment
+			// This label is still on screen when the burst arrives. It is gone
+			// by the time the new scrolling comments reach their recorded time.
+			rows = append(rows, timedComment{Body: "古", Commands: []string{"ue"}})
+			for range tc.older {
+				rows = append(rows, timedComment{Body: "先", VposMs: 1000, Commands: []string{"ue"}})
+			}
+			for range tc.moving {
+				rows = append(rows, timedComment{Body: "a　b", VposMs: 2000 + ScrollLeadMS})
+			}
+			var d Overlay
+			ms := int64(1900)
+			cues := makeDanmakuCues(rows)
+			rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, ui.Rect{W: 960, H: 540}, cues, ms, nil) }, ui.RecorderOptions{Width: 960, Height: 540})
+			defer rec.Close()
+			rec.Frame(0)
+			ms = 2000
+			rec.Frame(100 * time.Millisecond)
+			if len(d.Active) != len(rows) {
+				t.Fatalf("saw %d labels, want %d", len(d.Active), len(rows))
+			}
+			if tc.next == "pause" {
+				rec.Frame(200 * time.Millisecond)
+				if d.glyphEstimate != 0 {
+					t.Fatal("reserve while paused")
+				}
+			}
+			ms = 2033
+			switch tc.next {
+			case "seek":
+				d.RebuildActive()
+			case "rewind":
+				ms = 1983
+			}
+			rec.Frame(300 * time.Millisecond)
+			if d.glyphEstimate != tc.want {
+				t.Fatalf("next hint %d, want %d", d.glyphEstimate, tc.want)
+			}
+			ms += 5
+			rec.Frame(400 * time.Millisecond)
+			if d.glyphEstimate != 0 {
+				t.Fatalf("repeated hint %d", d.glyphEstimate)
+			}
+		})
+	}
+}

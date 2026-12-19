@@ -228,3 +228,48 @@ func BenchmarkFixedRedraw(b *testing.B) {
 		})
 	}
 }
+
+// Record a second wave of scrolling comments over an already busy
+// viewport. At 2x, each of the 60 frames advances the media by 1/30 s.
+func BenchmarkScrollingBurst(b *testing.B) {
+	const older, incoming = 256, 250
+	rows := make([]timedComment, older+incoming)
+	for i := range rows {
+		at := int64(1200)
+		if i >= older {
+			at = 3100
+		}
+		rows[i] = timedComment{Body: fmt.Sprintf("弾幕 %05d A", i), VposMs: at}
+	}
+	cues := makeDanmakuCues(rows)
+	b.ReportAllocs()
+	var glyphs, growths int
+	for b.Loop() {
+		b.StopTimer()
+		var d Overlay
+		ms := int64(1800)
+		rec := ui.NewRecorder(func(c *ui.Context) {
+			d.Draw(c, ui.Rect{W: 1280, H: 720}, cues, ms, nil)
+		}, ui.RecorderOptions{Width: 1280, Height: 720})
+		capacity := cap(rec.Frame(0).Glyphs)
+		glyphs, growths = 0, 0
+		b.StartTimer()
+		for i := 0; i < 60; i++ {
+			ms = 2100 + int64(i)*1000/30
+			f := rec.Frame(time.Duration(i+1) * time.Second / 60)
+			if cap(f.Glyphs) > capacity {
+				growths++
+				capacity = cap(f.Glyphs)
+			}
+			glyphs += len(f.Glyphs)
+		}
+		b.StopTimer()
+		rec.Close()
+		if len(d.Active) != len(rows) || glyphs == 0 {
+			b.Fatal("empty or incomplete burst")
+		}
+		b.StartTimer()
+	}
+	b.ReportMetric(float64(glyphs), "glyphs")
+	b.ReportMetric(float64(growths), "growths")
+}
