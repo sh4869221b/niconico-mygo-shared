@@ -35,7 +35,7 @@ type Label struct {
 	FontSize float32
 	Style    Style
 	Index    int        // index in the current filtered cue list
-	hitRects *[]ui.Rect // populated on demand for labels with gaps
+	hitRects *[]ui.Rect // relative hit regions or the whole-label sentinel
 }
 
 // Both the batch painter and pointer hit testing use the media time of
