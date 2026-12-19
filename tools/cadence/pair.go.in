@@ -1,0 +1,98 @@
+package scene
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"runtime"
+	"slices"
+	"sort"
+	"testing"
+	"time"
+)
+
+// Compare standalone growth followed by compaction and the direct path
+// in the same executable. Also time reading the whole resulting texture
+// to include any deferred cost of touching the newly allocated pages.
+func TestAtlasTimingPairs(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	for _, c := range []struct {
+		name               string
+		bpp, edge, n, w, h int
+		grow               bool
+	}{
+		{"Mask", 1, 1024, 114, 72, 68, true},
+		{"Color", 4, 256, 4, 52, 47, true},
+		{"Small", 1, 512, 110, 36, 36, true},
+		{"SameSize", 1, 1024, 114, 72, 68, false},
+		{"ColorDense", 4, 512, 160, 32, 30, true},
+	} {
+		base := NewAtlas(c.bpp, c.edge, c.edge)
+		for i := range base.Pix {
+			base.Pix[i] = byte(i*71 + i/257)
+		}
+		var rects []image.Rectangle
+		for i := range c.n {
+			w, h := c.w+i%5-2, c.h+i%7-3
+			x, y, ok := base.Alloc(w, h)
+			if !ok {
+				t.Fatal(c.name, " source does not fit")
+			}
+			rects = append(rects, image.Rect(x, y, x+w, y+h))
+		}
+		ref := *base
+		ref.Pix = slices.Clone(ref.Pix)
+		ref.GrowFor(0, image.Point{}, c.grow)
+		expected, ok := ref.Repack(rects)
+		if !ok {
+			t.Fatal("invalid fixture")
+		}
+		dst := bytes.Repeat([]byte{27}, len(ref.Pix))
+		source := slices.Clone(base.Pix)
+		test := func(newMethod bool) (int64, int64) {
+			a := *base
+			if !c.grow {
+				copy(source, base.Pix)
+				a.Pix = source
+			}
+			var pos []image.Point
+			var ok bool
+			start := time.Now()
+			if newMethod {
+				pos, ok = a.RepackFor(rects, 0, image.Point{}, c.grow)
+			} else {
+				a.GrowFor(0, image.Point{}, c.grow)
+				pos, ok = a.Repack(rects)
+			}
+			before := time.Since(start)
+			copy(dst, a.Pix)
+			after := time.Since(start)
+			if !ok || !slices.Equal(pos, expected) || !bytes.Equal(dst, ref.Pix) ||
+				a.Generation() != ref.Generation() || a.Version() != ref.Version() {
+				t.Fatal("texture differs")
+			}
+			return before.Nanoseconds(), after.Nanoseconds()
+		}
+		for i := range 8 {
+			test(i%2 == 0)
+		}
+		for round := range 40 {
+			var values [4][5]int64
+			runtime.GC()
+			for i := range 5 {
+				for side := range 2 {
+					method := (side + i + round) % 2
+					values[method][i], values[method+2][i] = test(method == 1)
+				}
+			}
+			var result [4]int64
+			for i := range values {
+				s := values[i][:]
+				sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+				result[i] = s[2]
+			}
+			fmt.Println("COMPARE", c.name, round, result[0], result[1], result[2], result[3])
+		}
+	}
+}

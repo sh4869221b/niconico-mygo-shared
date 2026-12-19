@@ -1,0 +1,87 @@
+package scene
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"math/rand/v2"
+	"slices"
+	"testing"
+)
+
+func TestRepackTrial(t *testing.T) {
+	rng := rand.New(rand.NewPCG(0x581055, 0x31))
+	var total, failed, flat, grown, levels, checked int64
+	for _, bpp := range []int{1, 4} {
+		for trial := range 1200 {
+			w, h := 18+rng.IntN(90), 16+rng.IntN(86)
+			if trial%100 == 0 {
+				w = 4096
+				h = 10
+			}
+			if trial%100 == 1 {
+				w = 10
+				h = 4096
+			}
+			a := NewAtlas(bpp, w, h)
+			for i := range a.Pix {
+				a.Pix[i] = byte(i*37 + i/256 + trial)
+			}
+			var rects []image.Rectangle
+			for i := range 100 {
+				rw, rh := 1+rng.IntN(16), 1+rng.IntN(16)
+				x, y, ok := a.Alloc(rw, rh)
+				if !ok {
+					continue
+				}
+				if i%2 == 0 {
+					a.Put(x, y, rw, rh, bytes.Repeat([]byte{byte(rng.IntN(256))}, rw*rh*bpp), rw*bpp)
+				}
+				if i%3 != trial%3 {
+					rects = append(rects, image.Rect(x, y, x+rw, y+rh))
+				}
+			}
+			a.AllocTransient(2, 3)
+			if trial%11 == 0 {
+				rects = slices.Repeat(rects, 10)
+			}
+			if trial%41 == 0 {
+				rects = nil
+			}
+			area := w * h * rng.IntN(10) / 3
+			size := image.Pt(rng.IntN(w*2), rng.IntN(h*2))
+			force := trial%7 == 0
+			if trial%5 == 0 {
+				area = 0
+				size = image.Point{}
+			}
+			if trial%13 == 0 {
+				size = image.Pt(4*w, 2*h)
+			}
+			ref := *a
+			ref.Pix = slices.Clone(a.Pix)
+			if ref.GrowFor(area, size, force) {
+				grown++
+			} else {
+				flat++
+			}
+			if ref.Generation() > 2 {
+				levels++
+			}
+			p, fits := ref.Repack(rects)
+			q, ok := a.RepackFor(rects, area, size, force)
+			if !fits {
+				failed++
+			}
+			total++
+			checked += int64(len(a.Pix))
+			if fits != ok || !slices.Equal(p, q) || a.W != ref.W || a.H != ref.H || a.Generation() != ref.Generation() ||
+				a.Version() != ref.Version() || !bytes.Equal(a.Pix, ref.Pix) || !slices.Equal(a.log, ref.log) ||
+				!slices.Equal(a.shelves, ref.shelves) || !slices.Equal(a.transient, ref.transient) ||
+				a.bottom != ref.bottom || a.top != ref.top {
+				t.Fatalf("trial %d BPP %d differs", trial, bpp)
+			}
+		}
+	}
+	fmt.Println("REPACK", total, grown, flat, levels, failed, checked)
+}
