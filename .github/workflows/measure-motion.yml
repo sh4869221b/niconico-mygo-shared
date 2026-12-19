@@ -30,7 +30,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Compare fixed captions followed by scrolling text using the same two players
+      - name: Verify both unchanged release players against the complete fixed-caption candidate
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -44,27 +44,47 @@ jobs:
             $local = Join-Path $env:RUNNER_TEMP $app
             git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
             if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
-            $env:GOMAXPROCS = '2'
-            $src = Join-Path $env:RUNNER_TEMP 'candidate'
-            $dir = Join-Path $env:RUNNER_TEMP 'paired'
-            git worktree add --detach $src 5627af86202b7fd9c3cf64cb2917bcd1b4df0873
-            if ($LASTEXITCODE) {throw 'Missing baseline'}
-            python "$harness/compare-caption.py" $app $local $src $dir
-            if ($LASTEXITCODE) {throw 'Cannot create instrumentation'}
-            Push-Location $src
-            go test -mod=readonly -count=1 -run '^Test(Damage|GlyphDamage)' ./mygo/internal/scene
-            if ($LASTEXITCODE) {throw 'Clip equivalence test failed'}
-            Pop-Location
-            Push-Location $local
-            $modfile = Join-Path $dir player.mod
-            Copy-Item go.mod $modfile
-            Copy-Item go.sum (Join-Path $dir player.sum)
-            go mod edit "-modfile=$modfile" "-replace=github.com/sh4869221b/niconico-mygo-shared=$src"
-            if ($LASTEXITCODE) {throw 'Cannot configure reference'}
-            $tags = 'mygo_danmaku_render'
-            if ($app -eq 'n') {$tags += ',mygo_noinspector'}
-            go test -timeout=22m -mod=readonly -buildvcs=false -vet=off -v -tags $tags "-modfile=$modfile" -overlay "$dir/paired.json" -count=1 -run '^TestMixedReleaseEntry$' .
-            if ($LASTEXITCODE) {throw 'Partial redraw comparison failed'}
-            if ((git status --porcelain)) {throw 'Unexpected consumer change'}
-            Pop-Location
+            $players = @()
+            if (!(Select-String -Quiet -SimpleMatch 'github.com/sh4869221b/niconico-mygo-shared v0.2.3' -Path "$local/go.mod")) {throw 'Baseline changed'}
+            foreach ($entry in @('683b60690f7e1600faccb1fa3ec99dc32e5b8065','61ff190cbaf831fc4444139bd38271692a39e1b5')) {
+              $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
+              $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
+              git worktree add --detach $src $entry
+              if ($LASTEXITCODE) {throw 'Cannot stage reference'}
+              $expected = if ($entry -eq '683b60690f7e1600faccb1fa3ec99dc32e5b8065') {'683b60690f7e1600faccb1fa3ec99dc32e5b8065'} else {'61ff190cbaf831fc4444139bd38271692a39e1b5'}
+              if ((git -C $src rev-parse HEAD) -ne $expected) {throw 'Library tag changed'}
+              python "$harness/player.py" $app $local $src $dir
+              if ($LASTEXITCODE) {throw 'Trace setup failed'}
+              python "$harness/repeat-player.py" $src $dir
+              if ($LASTEXITCODE) {throw 'Label instrumentation failed'}
+              python "$harness/pressure-player.py" $src $dir
+              if ($LASTEXITCODE) {throw 'Pressure instrumentation failed'}
+              Push-Location $local
+              $modfile = Join-Path $dir player.mod
+              Copy-Item go.mod $modfile
+              Copy-Item go.sum (Join-Path $dir player.sum)
+              go mod edit "-modfile=$modfile" "-replace=github.com/sh4869221b/niconico-mygo-shared=$src"
+              if ($LASTEXITCODE) {throw 'Cannot configure test build'}
+              $flags = @()
+              if ($app -eq 'n') {$flags += '-tags=mygo_noinspector'}
+              $env:GOMAXPROCS = '2'
+              if ($entry -eq '683b60690f7e1600faccb1fa3ec99dc32e5b8065') {
+                $warm = go test -vet=off -count=1 -v -run '^TestMixedReleaseEntry$' -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/entry-overlay.json" @flags .
+                if ($LASTEXITCODE) { $warm; throw 'Recorder warmup failed' }
+                if (@($warm | Where-Object { $_ -like 'fixture *' }).Count -ne 42) {throw 'Incomplete warmup'}
+              }
+              $output = go test -vet=off -count=1 -v -run '^TestMixedReleaseEntry$' -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/entry-overlay.json" @flags .
+              if ($LASTEXITCODE) { $output; throw 'Recorder playback failed' }
+              $items = @($output | Where-Object { $_ -like 'fixture *' })
+              if ($items.Count -ne 42) { throw 'Incomplete recorder samples' }
+              foreach ($sample in $items) { Write-Output "memory $app $entry $sample" }
+              Remove-Item Env:GOMAXPROCS
+              go test -c -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/overlay.json" @flags -o "$dir/releasePlayerProbe.exe" .
+              if ($LASTEXITCODE) {throw 'Timing build failed'}
+              if ((git status --porcelain)) {throw 'Unexpected consumer change'}
+              Pop-Location
+              $players += @("$dir/releasePlayerProbe.exe",$entry)
+            }
+            python "$harness/run-player.py" $app $env:RUNNER_ARCH @players
+            if ($LASTEXITCODE) {throw 'Playback probe failed'}
           }
