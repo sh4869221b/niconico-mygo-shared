@@ -79,17 +79,13 @@ def run(exe,ref,rate,method):
         edge=[[round(z["Start"]/1e6),round(z["PTS"]/1e6),round(z["Media"]/1e6),int(z["Buffer"])] for a,z in zip(rows,rows[1:]) if z["Start"]>=(start-80)*1e6 and (a["PTS"]!=z["PTS"] or a["Buffer"]!=z["Buffer"])][:10]
     early=sum(1 for span in held for z in rows if span[-2]*1e6+120e6 < z["Start"] < span[-1]*1e6-40e6 and not z["Buffer"] and any(m[1]==12 and m[0]*1e6+150e6<z["Start"] for m in marks))
     final=sum(v["Buffer"] for v in timed if v["Media"]>7400e6)
-    residual=0
-    if held and marked:
-        at=held[0][-1]
-        residual=round(marked[-1][-1]-at,1)
-    report=dict(residual=residual,final=final,edge=edge,early=early,server=[reached,round(gated,3),round(released,3)],count=len(rows),marks=marks,hold=held,marked=marked,states=states[:35],after=span(timed),late=sum(v["Buffer"] for v in timed if v["Media"]>6400e6),afterReady=sorted(set(v["NativeReady"]%65536 for v in timed)))
+    report=dict(final=final,edge=edge,early=early,server=[reached,round(gated,3),round(released,3)],count=len(rows),marks=marks,hold=held,marked=marked,states=states[:35],after=span(timed),late=sum(v["Buffer"] for v in timed if v["Media"]>6400e6),afterReady=sorted(set(v["NativeReady"]%65536 for v in timed)))
     print("stream",ref+"-"+str(rate)+"-"+str(cycle)+"-"+method,json.dumps(report,separators=(',',':')),flush=True)
     return child.returncode==0 and len(timed)>3 and rows[-1]["Media"]>=8200e6 and reached
 status=True
 for cycle in range(4):
-    for rate in ((1,) if platform=="X64" else (2,)):
-        variants=[(*targets[1],"late"),(*targets[1],"early")]
+    for rate in ((1,2) if not cycle else ((1,) if platform=="X64" else (2,))):
+        variants=[(*targets[0],"stream"),(*targets[1],"stream")]
 
         for exe,ref,method in variants[cycle%len(variants):]+variants[:cycle%len(variants)]:
             status=run(exe,ref,rate,method) and status
