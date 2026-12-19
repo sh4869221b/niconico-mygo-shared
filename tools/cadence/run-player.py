@@ -44,6 +44,10 @@ def run(fps,rate,mode,variant,method):
         if variant!="seek":
             timed=[z for z in frames if z["Stage"]==1 and 1300e6<=z["Media"]<4500e6]
             stats=stats_for(timed)
+            valid=[z for z in timed if z['ReturnQPC']>=z['CallingQPC']>0]
+            if valid:
+                perf=dict(calls=len(valid),interval0=sum(z['Interval']==0 for z in valid),period=dist([z['Period']/1e6 for z in valid]),estimate=dist([z['Estimate']/1e6 for z in valid]),present=dist([(z['ReturnQPC']-z['CallingQPC'])*1000/z['Freq'] for z in valid]),counts=[(z["Last"],z["Shown"],z["Refresh"],z["Sync"],z["QPC"],z["StatsHR"])for z in (*valid[:2],*valid[-2:])],spent=dist([(z["Submit"]-z["Built"])/1e6 for z in valid]),endgap=dist([(y["Start"]-x["Submit"])/1e6 for x,y in zip(valid,valid[1:])]))
+                print("render",name,json.dumps(perf,separators=(",",":")),flush=True)
             print("observed",name,json.dumps(observed(frames,data["stats"]),separators=(",",":")),flush=True)
             stats["clockVsOverlay"]=dist([z["Media"]/1e6-z["OverlayMS"] for z in timed])
             stats["stamps"]=dist([(b["OverlayMS"]-a["OverlayMS"])for a,b in zip(timed,timed[1:])])
@@ -54,11 +58,6 @@ def run(fps,rate,mode,variant,method):
         return False
 for fps in (30,60):
     for mode in ("L","H"):
-        for rate in (1,2):
+        for rate in (2,1):
             if not run(fps,rate,mode,"run","watch"):sys.exit(2)
         if not run(fps,2,mode,"run","plain"):sys.exit(2)
-if ref!="v0.2.0":
-    run("30a",2,"L","seek","plain")
-    run("30",2,"H","seek","plain")
-    run("30a",1.5,"L","seek","plain")
-    run("60",0.75,"L","seek","plain")

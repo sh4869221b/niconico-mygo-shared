@@ -27,10 +27,13 @@ put(gpu,src.replace(tag,tag+'''
    }
    hc:=call(r.swapChain,17,uintptr(unsafe.Pointer(&count)))
    hs:=call(r.swapChain,16,uintptr(unsafe.Pointer(&s)))
+   PSync=uint32(sync);PEst=int64(r.cost.estimate);PPeriod=int64(r.cost.refreshPeriod())
    MotionPresent(now,count,s.present,s.refresh,s.sync,s.qpc,uint32(hc),uint32(hs))
    observeSwap(r.swapChain)
  }
 ''')+'''
+var PSync uint32
+var PEst,PPeriod int64
 var MotionCalling func()
 var MotionPresent func(time.Time,uint32,uint32,uint32,uint32,int64,uint32,uint32)
 ''')
@@ -53,7 +56,8 @@ import (
   "time"
   "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
 )
-func StartReport(t time.Time){d3d11.MotionEpoch=t}
+func StartReport(t time.Time){if d3d11.MotionEpoch.IsZero(){d3d11.MotionEpoch=t}}
+func CaptureMode()(uint32,int64,int64){return d3d11.PSync,d3d11.PEst,d3d11.PPeriod}
 func StopReport(){d3d11.StopReport()}
 func ReadReport()[][8]int64{return d3d11.ReadReport()}
 func MotionCalling(fn func()){d3d11.MotionCalling=fn}
