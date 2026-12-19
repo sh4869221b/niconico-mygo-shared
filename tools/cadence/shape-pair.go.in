@@ -1,0 +1,79 @@
+package ui
+
+import (
+	"fmt"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/scene"
+	"reflect"
+	"slices"
+)
+
+type TransformTrial struct {
+	diff                                   [2]scene.Differ
+	b                                      [2]gpu.Builder
+	N, Glyphs, Changes, Instances, Batches int
+	Frames                                 [2][]int64
+	Build                                  [2][]int64
+}
+
+func (a *TransformTrial) Sample(f *scene.Scene, tick func() int64, denom int64) {
+	a.N++
+	a.Glyphs += len(f.Glyphs)
+	var at [2]bool
+	img := func(*scene.Image) uintptr { return 1 }
+	for j := 0; j < 2; j++ {
+		k := (a.N + j) % 2
+		d := &a.diff[k]
+		b := &a.b[k]
+		scene.ReferenceBounds = k == 0
+		b.Classes = true
+		before := tick()
+		areas, known := d.Diff(f)
+		mid := tick()
+		b.Build(f, img)
+		end := tick()
+		if a.N > 1 {
+			a.Frames[k] = append(a.Frames[k], (mid-before)*1e9/denom)
+			a.Build[k] = append(a.Build[k], (end-mid)*1e9/denom)
+		}
+		at[k] = known
+		if k == 0 {
+			a.Changes += len(areas)
+		}
+	}
+	if at[0] != at[1] || !a.diff[0].CheckPartial(&a.diff[1]) {
+		panic(fmt.Sprint("different bounds ", a.N))
+	}
+	for i := range f.Ops {
+		x, ok := a.diff[0].Match(i)
+		y, ok2 := a.diff[1].Match(i)
+		if x != y || ok != ok2 {
+			panic("op mismatch")
+		}
+	}
+	b, c := &a.b[0], &a.b[1]
+	a.Instances += len(c.Instances)
+	a.Batches += len(c.Batches)
+	if !slices.Equal(b.OpStart, c.OpStart) || !slices.Equal(b.Instances, c.Instances) || !reflect.DeepEqual(b.Batches, c.Batches) {
+		panic(fmt.Sprint("different instance ", a.N))
+	}
+	for i := range 2 {
+		a.diff[i].Remember(f)
+	}
+}
+func (a *TransformTrial) Finish(width int, kind string, rate int) {
+	out := []int64{}
+	for i := range 2 {
+		sums := make([]int64, len(a.Frames[i]))
+		for j := range sums {
+			sums[j] = a.Frames[i][j] + a.Build[i][j]
+		}
+		for _, arr := range [][]int64{a.Frames[i], a.Build[i], sums} {
+			slices.Sort(arr)
+			out = append(out, arr[len(arr)/2], arr[(95*len(arr)+99)/100-1])
+		}
+		a.b[i].Release()
+		a.diff[i].Release()
+	}
+	fmt.Println("STEP shape", width, kind, rate, a.N, a.Glyphs, a.Changes, a.Instances, a.Batches, out)
+}
