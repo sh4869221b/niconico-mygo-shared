@@ -1,0 +1,156 @@
+diff --git a/mygo/internal/gpu/d3d11/atlas_windows_test.go b/mygo/internal/gpu/d3d11/atlas_windows_test.go
+new file mode 100644
+index 0000000..bff53c2
+--- /dev/null
++++ b/mygo/internal/gpu/d3d11/atlas_windows_test.go
+@@ -0,0 +1,100 @@
++package d3d11
++
++import (
++	"bytes"
++	"image"
++	"runtime"
++	"testing"
++
++	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/scene"
++)
++
++func TestAtlasReplacementAndRepack(t *testing.T) {
++	runtime.LockOSThread()
++	defer runtime.UnlockOSThread()
++	const w, h = 48, 32
++	f, err := NewFrames(w, h)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Release()
++
++	// The left glyph samples a mask, the right one a color texture.
++	white := scene.Color{R: 255, G: 255, B: 255, A: 255}
++	s := &scene.Scene{Width: w, Height: h, Clear: scene.Color{A: 255},
++		Ops: []scene.Op{{Kind: scene.OpGlyphs, End: 2}},
++		Glyphs: []scene.Glyph{
++			{X: 4, Y: 4, W: 12, H: 12, UW: 12, VH: 12, Color: white},
++			{X: 24, Y: 4, W: 12, H: 12, UW: 12, VH: 12, Color: white, Colored: true},
++		},
++	}
++	put := func(a *scene.Atlas, v byte) {
++		p := make([]byte, 12*12*a.BPP)
++		for i := 0; i < len(p); i += a.BPP {
++			p[i] = v
++			if a.BPP == 4 {
++				p[i+1], p[i+3] = 255-v, 255
++			}
++		}
++		a.Put(0, 0, 12, 12, p, 12*a.BPP)
++	}
++	atlas := func(bpp, side int, v byte) *scene.Atlas {
++		a := scene.NewAtlas(bpp, side, side)
++		put(a, v)
++		return a
++	}
++	draw := func(mask, color *scene.Atlas) []byte {
++		t.Helper()
++		s.MaskAtlas, s.ColorAtlas = mask, color
++		if err := f.Draw(s); err != nil {
++			t.Fatal(err)
++		}
++		p := make([]byte, w*h*4)
++		if err := f.Read(p, w, h); err != nil {
++			t.Fatal(err)
++		}
++		return p
++	}
++	// Establish both reference images with different-sized textures.
++	black := draw(atlas(1, 32, 0), atlas(4, 32, 0))
++	whiteRed := draw(atlas(1, 64, 255), atlas(4, 64, 255))
++	for _, x := range []int{10, 30} {
++		i := (10*w + x) * 4
++		if bytes.Equal(black[i:i+4], whiteRed[i:i+4]) {
++			t.Fatal("indistinguishable reference glyph at", x)
++		}
++	}
++	m, c := atlas(1, 64, 0), atlas(4, 64, 0)
++	if !bytes.Equal(draw(m, c), black) {
++		t.Fatal("old pixels after replacing both atlases with matching counters")
++	}
++	m.Reset()
++	c.Reset()
++	for _, a := range []*scene.Atlas{m, c} {
++		if _, _, ok := a.Alloc(12, 12); !ok {
++			t.Fatal("cannot allocate test tile")
++		}
++	}
++	put(m, 255)
++	put(c, 255)
++	if !bytes.Equal(draw(m, c), whiteRed) {
++		t.Fatal("stale pixels after resetting in place")
++	}
++	for _, a := range []*scene.Atlas{m, c} {
++		put(a, 0)
++		if _, ok := a.Repack([]image.Rectangle{image.Rect(0, 0, 12, 12)}); !ok {
++			t.Fatal("cannot repack test tile")
++		}
++	}
++	if !bytes.Equal(draw(m, c), black) {
++		t.Fatal("stale pixels after repacking at the same size")
++	}
++	put(m, 255)
++	put(c, 255)
++	if !bytes.Equal(draw(m, c), whiteRed) {
++		t.Fatal("incremental update after repack")
++	}
++	if !bytes.Equal(draw(atlas(1, 64, 0), atlas(4, 64, 0)), black) {
++		t.Fatal("new atlas with a lower version")
++	}
++}
+diff --git a/mygo/internal/gpu/d3d11/d3d11.go b/mygo/internal/gpu/d3d11/d3d11.go
+index e510f10..1a9bae4 100644
+--- a/mygo/internal/gpu/d3d11/d3d11.go
++++ b/mygo/internal/gpu/d3d11/d3d11.go
+@@ -905,2 +905,3 @@ func (r *Renderer) newTexture(t *texture, w, h int, format uint32, pix []byte, b
+-// syncAtlas uploads what changed in an atlas.
+-func (r *Renderer) syncAtlas(t *texture, a *scene.Atlas, format uint32) error {
++// syncAtlas uploads what changed in an atlas. Each slot always uses
++// the same format, so a repack need not replace a same-sized texture.
++func (r *Renderer) syncAtlas(t *texture, a, previous *scene.Atlas, format uint32) error {
+@@ -910 +911 @@ func (r *Renderer) syncAtlas(t *texture, a *scene.Atlas, format uint32) error {
+-	if t.tex == 0 || t.gen != a.Generation() || t.w != a.W || t.h != a.H {
++	if t.tex == 0 || t.srv == 0 || t.w != a.W || t.h != a.H {
+@@ -917 +918,7 @@ func (r *Renderer) syncAtlas(t *texture, a *scene.Atlas, format uint32) error {
+-	rects, full := a.Changes(t.gen, t.ver)
++	// Generation and version are local to one atlas. A different one
++	// can have the same counters and entirely different pixels.
++	var rects []image.Rectangle
++	full := a != previous
++	if !full {
++		rects, full = a.Changes(t.gen, t.ver)
++	}
+@@ -926 +933 @@ func (r *Renderer) syncAtlas(t *texture, a *scene.Atlas, format uint32) error {
+-	t.ver = a.Version()
++	t.gen, t.ver = a.Generation(), a.Version()
+@@ -1131 +1138 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
+-	if err := r.syncAtlas(&r.mask, s.MaskAtlas, formatR8Unorm); err != nil {
++	if err := r.syncAtlas(&r.mask, s.MaskAtlas, r.atlases[0], formatR8Unorm); err != nil {
+@@ -1134 +1141,2 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
+-	if err := r.syncAtlas(&r.color, s.ColorAtlas, formatR8G8B8A8Unorm); err != nil {
++	r.atlases[0] = s.MaskAtlas
++	if err := r.syncAtlas(&r.color, s.ColorAtlas, r.atlases[1], formatR8G8B8A8Unorm); err != nil {
+@@ -1137 +1145 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
+-	r.atlases = [2]*scene.Atlas{s.MaskAtlas, s.ColorAtlas}
++	r.atlases[1] = s.ColorAtlas
+@@ -1232 +1240 @@ func (r *Renderer) drawCanvas(c *scene.Image) error {
+-		if err := r.syncAtlas(&r.mask, a, formatR8Unorm); err != nil {
++		if err := r.syncAtlas(&r.mask, a, nil, formatR8Unorm); err != nil {
+@@ -1238 +1246 @@ func (r *Renderer) drawCanvas(c *scene.Image) error {
+-		if err := r.syncAtlas(&r.color, a, formatR8G8B8A8Unorm); err != nil {
++		if err := r.syncAtlas(&r.color, a, nil, formatR8G8B8A8Unorm); err != nil {
+diff --git a/mygo/internal/scene/atlas.go b/mygo/internal/scene/atlas.go
+index 6386234..1d0f207 100644
+--- a/mygo/internal/scene/atlas.go
++++ b/mygo/internal/scene/atlas.go
+@@ -47,2 +47,2 @@ func NewAtlas(bpp, w, h int) *Atlas {
+-// Generation changes when the atlas is resized, reset or repacked, which
+-// makes renderers create a new texture and upload all of it.
++// Generation changes when the atlas is resized, reset or repacked.
++// Renderers must then upload the full atlas.

@@ -15,8 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
+        player: [d, n]
+        exclude:
+          - os: windows-11-arm
+            player: n
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -26,19 +30,27 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Check texture uploads and identity through Windows playback's test renderer
+      - name: Verify atlas replacement and render original consumer frame tests
         shell: pwsh
-        env:
-          GOMAXPROCS: "2"
         run: |
           $ErrorActionPreference = 'Stop'
           $harness = Join-Path $PWD 'tools/cadence'
-          $dir = Join-Path $env:RUNNER_TEMP 'staging'
-          $src = Join-Path $env:RUNNER_TEMP 'shared'
-          git worktree add --detach $src 39438483d26e52157a13d361cc150f36009cc6cf
-          if ($LASTEXITCODE) { throw 'Missing source' }
-          python "$harness/atlas-sync.py" $src $dir
-          if ($LASTEXITCODE) { throw 'Instrumentation failed' }
-          Set-Location $src
-          go test -count=1 -v -vet=off -mod=readonly -buildvcs=false -tags mygo_danmaku_render -overlay "$dir/probe.json" -run '^Test(TextureOwnership|SameSizeAtlas)$' ./mygo/ui
-          if ($LASTEXITCODE) { throw 'Renderer check failed' }
+          foreach ($item in @(
+            @{app='d'; repo='niconico-desktop-mygo'; tag='v0.4.22'; hash='96f6f5d170c824d612f112cbdda5c60d424330bf'},
+            @{app='n'; repo='niconeon'; tag='v0.1.20'; hash='08abcaef522f4e87052013d2c478358c8f21f397'}
+          )) {
+            $app = $item.app
+            if ($app -ne '${{ matrix.player }}') {continue}
+            $local = Join-Path $env:RUNNER_TEMP $app
+            git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
+            if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
+            $env:GOMAXPROCS = '2'
+            $src = Join-Path $env:RUNNER_TEMP 'candidate'
+            $orig = Join-Path $env:RUNNER_TEMP 'baseline'
+            foreach ($dir in @($src, $orig)) {
+              git worktree add --detach $dir b02013fd1fc4cfe59543a6f40a066a9d2a334d51
+              if ($LASTEXITCODE) {throw 'Missing baseline'}
+            }
+            python "$harness/prepare-atlas.py" $src $orig $local $app
+            if ($LASTEXITCODE) {throw 'Texture renderer test failed'}
+          }
