@@ -1,0 +1,70 @@
+"""A local HLS fixture for the native Desktop route. No external requests."""
+import time,sys,threading,subprocess,os,json,http.server,pathlib
+from sample import dist
+root=pathlib.Path(__file__).with_name("hls")
+parts={"/"+p.name:p.read_bytes() for p in root.iterdir() if p.suffix in (".ts",".m3u8")}
+assert len(parts)==13
+app,platform=sys.argv[1:3]
+targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
+assert app=="d" and len(targets)==2 and targets[0][1]=="v0.2.0" and len(targets[1][1])==40
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*args):pass
+    def do_HEAD(self):self.reply(False)
+    def do_GET(self):self.reply(True)
+    def reply(self,send):
+        path=self.path.split("?",1)[0]
+        if path not in parts:return self.send_error(404)
+        playlist=path.endswith(".m3u8")
+        if send and not playlist and int(path[5:7])>=5:
+            self.server.start_gate.set()
+            if not self.server.resume.wait(9):return self.send_error(503)
+        self.send_response(200)
+        self.send_header("Content-Type","application/vnd.apple.mpegurl" if playlist else "video/mp2t")
+        self.send_header("Content-Length",str(len(parts[path])))
+        self.send_header("Cache-Control","no-store")
+        self.end_headers()
+        if send:
+            try:self.wfile.write(parts[path])
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):pass
+
+def run(exe,ref,rate):
+    with http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler) as h:
+        h.start_gate,h.resume=threading.Event(),threading.Event()
+        t=threading.Thread(target=h.serve_forever,daemon=True)
+        t.start()
+        now=time.monotonic()
+        try:
+            url="http://127.0.0.1:%d/index.m3u8"%h.server_port
+            child=subprocess.Popen([exe,url,str(rate),"M","stream"],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            reached=h.start_gate.wait(9)
+            gated=time.monotonic()-now
+            if reached:h.resume.wait(6.5 if rate==1 else 5.3)
+            released=time.monotonic()-now
+            h.resume.set()
+            out,err=child.communicate(timeout=27)
+        finally:
+            h.resume.set()
+            h.shutdown()
+            t.join()
+    if err:print("warning",ref,err.decode("utf-8",errors="replace")[:260])
+    data=json.loads(out)
+    wait,restart=data["wait"],data["restart"]
+    rows=[z for z in data["frames"] if z["Stage"]==1]
+    def span(segment):
+        if not segment:return []
+        a,b=segment[0],segment[-1]
+        dt=(b["Start"]-a["Start"])/1e6
+        dm=(b["Media"]-a["Media"])/1e6
+        return [len(segment),round(dt,1),round(a["Media"]/1e6,1),round(b["Media"]/1e6,1),a["OverlayMS"],b["OverlayMS"],round(dm/dt,3) if dt else 0,round((b["PTS"]-a["PTS"])/1e6,1),max(abs(z["OverlayMS"]-z["Media"]/1e6) for z in segment)]
+    before=[z for z in rows if 950<=z["Media"]/1e6 and z["Start"]/1e6<wait-130]
+    held=[z for z in rows if wait+250<=z["Start"]/1e6<=restart-150]
+    after=[z for z in rows if z["Start"]/1e6>restart+200]
+    report=dict(server=[reached,round(gated,3),round(released,3)],count=len(rows),first=span(rows[:4]),last=span(rows[-4:]),wait=wait,resume=restart,marked=span([z for z in rows if z["Buffer"]]),before=span(before),hold=span(held),after=span(after),maxgap=max([(b["Start"]-a["Start"])/1e6 for a,b in zip(rows,rows[1:])] or [0]))
+    print("stream",ref+"-"+str(rate),json.dumps(report,separators=(',',':')),flush=True)
+    return child.returncode==0 and len(rows)>3 and rows[-1]["Media"]>=8200e6 and reached
+status=True
+for rate in (1,2):
+    for exe,ref in targets:
+        if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
+        status=run(exe,ref,rate) and status
+if not status:sys.exit(1)

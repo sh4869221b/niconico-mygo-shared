@@ -99,6 +99,8 @@ video="mygo/ui/video/mf_windows.go"
 src=(base/video).read_text(encoding="utf-8")
 token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"
 assert src.count(token)==1
+assert src.count('e.state = media.Buffering')==1 and src.count('if e.state == media.Buffering {')==1
+src=src.replace('e.state = media.Buffering','e.state = media.Buffering;MotionWaitNS.Store(time.Now().UnixNano())').replace('if e.state == media.Buffering {','if e.state == media.Buffering { MotionRestartNS.Store(time.Now().UnixNano())')
 put(video,src.replace(token,token+"""
  defer func(start time.Time){MotionFrameTime.Add(time.Since(start).Nanoseconds())}(time.Now())
  MotionRate=callGetDouble(e.engine,23)
@@ -107,7 +109,7 @@ put(video,src.replace(token,token+"""
  MotionReady=call(e.engine,engineGetReadyState)
  MotionSeeking=call(e.engine,engineIsSeeking)!=0
  """)+"""
-var MotionFrameTime atomic.Int64
+var MotionFrameTime,MotionWaitNS,MotionRestartNS atomic.Int64
 var MotionRate,MotionDefaultRate float64
 var MotionPaused,MotionSeeking bool
 var MotionReady uintptr
