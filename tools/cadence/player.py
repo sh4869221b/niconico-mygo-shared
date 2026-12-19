@@ -71,6 +71,7 @@ s=s[:s.index('			rev, now :=')] + '''            if mode=="seek" {
 s=s.replace('video.SetMeasure58Trace(nil)','').replace('time.AfterFunc(8*time.Second','time.AfterFunc(10*time.Second')
 s=s.replace("p := stream.Position()", "p := stream.Position(); if p>=500*time.Millisecond && os.Getenv(\"DXGI_OBSERVE\")==\"1\" {ui.StartReport(epoch)}").replace("quit = true","quit = true;ui.StopReport()").replace(".Encode(records)",'.Encode(map[string]any{"frames":records,"stats":ui.ReadReport()})')
 s=s.replace("Stage int","Stage int; Interval uint32; Estimate,Period int64").replace("last.Last, last.Shown","last.Interval,last.Estimate,last.Period=ui.CaptureMode();last.Last, last.Shown")
+s=s.replace("epoch := time.Now()",'epoch:=time.Now();ui.Exp(os.Getenv("SPEED_METHOD"))').replace("Stage int;", "Stage int; DrawBegin,DrawEnd int64;").replace("last.Interval,last.Estimate,last.Period=ui.CaptureMode()","last.Interval,last.Estimate,last.Period=ui.CaptureMode();last.DrawBegin,last.DrawEnd=ui.Timing(epoch)")
 dest=work/'player_test.go'
 dest.write_text(s,encoding='utf-8')
 overlay=work/'overlay.json'
