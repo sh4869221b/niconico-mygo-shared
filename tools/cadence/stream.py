@@ -73,14 +73,19 @@ def run(exe,ref,rate,method):
         ready=[z["NativeReady"]%65536,z["Buffer"],z["NativePaused"],z["Seeking"]]
         if not states or states[-1][2:]!=ready:
             states.append([round(z["Start"]/1e6),round(z["Media"]/1e6),*ready])
-    report=dict(server=[reached,round(gated,3),round(released,3)],count=len(rows),marks=marks,hold=held,marked=marked,states=states[:35],after=span(timed),late=sum(v["Buffer"] for v in timed if v["Media"]>6400e6),afterReady=sorted(set(v["NativeReady"]%65536 for v in timed)))
+    edge=[]
+    stops=[z for z in marks if z[1]==15]
+    if stops:
+        start=stops[-1][0]
+        edge=[[round(z["Start"]/1e6),round(z["PTS"]/1e6),round(z["Media"]/1e6),int(z["Buffer"])] for a,z in zip(rows,rows[1:]) if z["Start"]>=(start-80)*1e6 and (a["PTS"]!=z["PTS"] or a["Buffer"]!=z["Buffer"])][:10]
+    report=dict(edge=edge,server=[reached,round(gated,3),round(released,3)],count=len(rows),marks=marks,hold=held,marked=marked,states=states[:35],after=span(timed),late=sum(v["Buffer"] for v in timed if v["Media"]>6400e6),afterReady=sorted(set(v["NativeReady"]%65536 for v in timed)))
     print("stream",ref+"-"+str(rate)+"-"+str(cycle)+"-"+method,json.dumps(report,separators=(',',':')),flush=True)
     return child.returncode==0 and len(timed)>3 and rows[-1]["Media"]>=8200e6 and reached
 status=True
 for cycle in range(3):
     for rate in ((1,2) if not cycle else ((1,) if platform=="X64" else (2,))):
         variants=[(*targets[1],"stream"),(*targets[1],"recover")]
-        if rate==1:variants.insert(0,(*targets[0],"stream"))
+
         for exe,ref,method in variants[cycle%len(variants):]+variants[:cycle%len(variants)]:
             status=run(exe,ref,rate,method) and status
 if not status:sys.exit(1)
