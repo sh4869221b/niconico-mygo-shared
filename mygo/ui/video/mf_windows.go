@@ -145,6 +145,7 @@ const (
 	eventWaiting        = 12
 	eventPlaying        = 13
 	eventCanPlay        = 14
+	eventCanPlayThrough = 15
 	eventSeeked         = 17
 	eventEnded          = 19
 	eventDurationChange = 21
@@ -284,6 +285,10 @@ type mfEngine struct {
 	// for it again is due (pollFirst).
 	loaded, polling bool
 	closed          bool
+	// After a wait, some HLS streams only report can-play-through.
+	// Sample the clock on successful picture transfers until it moves.
+	checkResume bool
+	resumeTime  float64 // seconds, negative before the first sample
 }
 
 // sharedFrame is a texture of the ring, and its surface.
@@ -445,15 +450,18 @@ func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {
 			e.state = media.Ended
 		}
 	case eventWaiting:
+		e.checkResume = false
 		if e.state == media.Ready {
 			e.state = media.Buffering
 		}
 	case eventPlaying, eventCanPlay:
+		e.checkResume = false
 		if e.state == media.Buffering {
 			e.state = media.Ready
 		}
 	case eventSeeked:
 		e.seekEvents++
+		e.resumeTime = -1 // a seek is not evidence of playback
 		// Startup manages its own seek and can present before its notification
 		// arrives. Only an ordinary Seek can arm the paused-seek frame step.
 		if !e.seekSince.IsZero() {
@@ -466,6 +474,11 @@ func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {
 	case eventLoadedData:
 		e.loaded = true
 	case eventLoadedMetadata, eventDurationChange, eventFirstFrameReady:
+	case eventCanPlayThrough:
+		if e.state == media.Buffering && !e.checkResume {
+			e.checkResume, e.resumeTime = true, -1
+		}
+		fallthrough // no state change or extra wake
 	default:
 		e.recordMeasure58WakeEvent(event, false)
 		e.mu.Unlock()
@@ -587,8 +600,30 @@ func (e *mfEngine) captureFrame() bool {
 	if e.state == media.Loading {
 		e.state = media.Ready
 	}
+	check := e.resumePendingLocked()
 	e.mu.Unlock()
+	if check {
+		// A queued picture can arrive while the clock is still stalled.
+		// Keep the native call outside the event lock.
+		e.observeResume(callGetDouble(e.engine, engineGetCurrentTime))
+	}
 	return true
+}
+
+func (e *mfEngine) resumePendingLocked() bool {
+	return e.checkResume && e.state == media.Buffering && e.seekSince.IsZero() && !e.closed
+}
+
+func (e *mfEngine) observeResume(seconds float64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.resumePendingLocked() || !(seconds >= 0 && seconds < float64(math.MaxInt64)/float64(time.Second)) {
+		return
+	}
+	if e.resumeTime >= 0 && seconds > e.resumeTime {
+		e.state, e.checkResume = media.Ready, false
+	}
+	e.resumeTime = seconds
 }
 
 func (e *mfEngine) picture(changed bool) (media.Picture, bool, bool) {

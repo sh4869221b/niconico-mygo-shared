@@ -10,7 +10,7 @@
 * Go ソースとテスト、CI、パッケージ作成時の `-X`、依存検査で同パスを `github.com/sh4869221b/niconico-mygo-shared/mygo` に置き換えます。サブパス `/ui`、`/ui/video`、`/transfer` と型名は同じです。例として製品版の指定は `-X github.com/sh4869221b/niconico-mygo-shared/mygo.production=1` です。
 * `go mod tidy`、`GOWORK=off go test -mod=readonly ./...` で確認します。各アプリの配布物には MyGo の MIT ライセンスと既存の依存関係の通知を同梱します。
 
-採用元は Desktop [e1c7fcf0](https://github.com/sh4869221b/niconico-desktop-mygo/tree/e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac/dependencies/mygo) の Git tree `af9b08c80cb5e5f33319166aaf3b56739bba7386` です。Windows ARM64 の先頭フレーム復旧を含むこのツリーは、Niconeon v0.1.13 の採用元と一致します。共有版では [Windows の再生速度の修正](tools/windows-rate.patch) を追加しています。
+採用元は Desktop [e1c7fcf0](https://github.com/sh4869221b/niconico-desktop-mygo/tree/e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac/dependencies/mygo) の Git tree `af9b08c80cb5e5f33319166aaf3b56739bba7386` です。Windows ARM64 の先頭フレーム復旧を含むこのツリーは、Niconeon v0.1.13 の採用元と一致します。共有版では Windows 向けに [再生速度の維持](tools/windows-rate.patch) と [映像再開時のバッファリング状態の更新](tools/windows-buffering.patch) を追加しています。
 
 ## パッケージと移行先
 

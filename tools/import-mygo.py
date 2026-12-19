@@ -12,23 +12,30 @@ TREE = "af9b08c80cb5e5f33319166aaf3b56739bba7386"
 SKIP = {".bun-version", ".gitattributes", ".gitignore", "AGENTS.md", "README.md",
         "bun.lock", "go.mod", "mise.toml", "package.json", "tsconfig.json"}
 ROOT = Path(__file__).resolve().parents[1] / "mygo"
-PATCH = Path(__file__).resolve().with_name("windows-rate.patch")
-RATE_FILES = ("ui/video/mf_windows.go", "ui/video/mf_rate_windows_test.go")
+PATCHES = ("windows-rate.patch", "windows-buffering.patch")
+PATCH_FILES = ("ui/video/mf_windows.go", "ui/video/mf_rate_windows_test.go")
+ADDED_TEST = "ui/video/mf_buffering_windows_test.go"
 
 
-def apply_rate_patch(files):
+def apply_windows_patches(files):
     # Apply only to copies from the pinned tree, never to the checkout.
-    # git diff -U0 -- mygo produces the patch after the import path rewrite.
+    # Each patch is a git diff -U0 against the preceding step.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        for name in RATE_FILES:
+        for name in PATCH_FILES:
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(files[name])
-        subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index",
-                        "--unidiff-zero", "--whitespace=error", "-p2", str(PATCH)],
-                       cwd=root, check=True)
-        for name in RATE_FILES:
+        for name in PATCHES:
+            patch = Path(__file__).resolve().with_name(name)
+            subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index",
+                            "--unidiff-zero", "--whitespace=error", "-p2", str(patch)],
+                           cwd=root, check=True)
+        expected = {*PATCH_FILES, ADDED_TEST}
+        actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+        if actual != expected:
+            raise SystemExit(f"unexpected patch outputs: {sorted(actual ^ expected)}")
+        for name in expected:
             files[name] = (root / name).read_bytes()
 
 
@@ -55,7 +62,7 @@ def main():
             if path.suffix == ".go":
                 content = content.replace(b"github.com/egoist/mygo", b"github.com/sh4869221b/niconico-mygo-shared/mygo")
             files[entry.name] = content
-    apply_rate_patch(files)
+    apply_windows_patches(files)
     if args.create:
         ROOT.mkdir()
     expected = set()
@@ -70,7 +77,7 @@ def main():
     extras = {p for p in ROOT.rglob("*") if p.is_file()} - expected
     if extras:
         raise SystemExit(f"unexpected engine files: {sorted(extras)}")
-    print(f"Verified {len(expected)} files from {tree} with {PATCH.name}")
+    print(f"Verified {len(expected)} files from {tree} with {', '.join(PATCHES)}")
 
 
 if __name__ == "__main__":
