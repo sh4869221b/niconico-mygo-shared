@@ -8,33 +8,36 @@ import (
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
-// A multi-line comment or spaced-out text can span a large blank area.
+// A gap-free label covers the whole box. Keep this marker distinct
+// from the empty set of hit regions returned for a blank line.
+var wholeLabelHit = &[]ui.Rect{}
+
+// Hit tests a point in the displayed frame, on the overlay's UI thread.
+// A multiline comment or spaced-out text can span a large blank area.
 // Only shape a label for hit testing when the pointer enters such a box.
 // TextLayout indexes its selection ranges in UTF-16 units.
 func (item *Label) Hit(box ui.Rect, x, y float32) bool {
 	if !box.Contains(x, y) {
 		return false
 	}
+	if item.hitRects == wholeLabelHit {
+		return true
+	}
 	if item.hitRects == nil {
 		if strings.IndexFunc(item.Body, unicode.IsSpace) < 0 {
+			item.hitRects = wholeLabelHit
 			return true
 		}
-		// Rich text keeps trailing spaces, while LabelPainter lets them
-		// hang outside the aligned line. Trim only the hanging spaces
-		// for hit testing, keeping non-breaking spaces and line breaks.
-		lines := strings.Split(item.Body, "\n")
-		for i, line := range lines {
-			lines[i] = strings.TrimRightFunc(line, func(r rune) bool {
-				return unicode.IsSpace(r) && r != '\u00a0' && r != '\u2028'
-			})
-		}
-		body := strings.Join(lines, "\n")
-		var shape ui.TextShape
+		body := hitText(item.Body)
+		// A right-to-left paragraph in a scrolling label is aligned
+		// to the right edge of the original, untrimmed box.
+		shape := ui.TextShape{Width: max(box.W, 1)}
 		if item.Style.Position != Scroll {
-			shape.Width, shape.Align = box.W, ui.Center
+			shape.Align = ui.Center
 		}
 		layout := ui.ShapeRichTextWith([]ui.Span{{Text: body}}, Font(item.FontSize), shape)
-		var runs []ui.TextInputRange
+		var buf [8]ui.TextInputRange
+		runs := buf[:0]
 		start, end := 0, 0
 		for _, ch := range body {
 			if unicode.IsSpace(ch) {
@@ -57,4 +60,29 @@ func (item *Label) Hit(box ui.Rect, x, y float32) bool {
 		}
 	}
 	return false
+}
+
+// Keep the explicit breaks and non-breaking spaces, but remove hanging
+// spaces before each break just as the label painter does.
+func hitText(body string) string {
+	lineBreak := func(r rune) bool { return r == '\n' || r == '\u2028' || r == '\u2029' }
+	hanging := func(r rune) bool { return !lineBreak(r) && r != '\u00a0' && unicode.IsSpace(r) }
+	var out strings.Builder
+	start := 0
+	for i, r := range body {
+		if !lineBreak(r) {
+			continue
+		}
+		line := strings.TrimRightFunc(body[start:i], hanging)
+		if len(line) < i-start {
+			out.WriteString(line)
+			start = i // the next span includes the break itself
+		}
+	}
+	tail := strings.TrimRightFunc(body[start:], hanging)
+	if start == 0 {
+		return tail
+	}
+	out.WriteString(tail)
+	return out.String()
 }
