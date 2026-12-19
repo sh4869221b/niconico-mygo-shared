@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==2 and [t[1] for t in targets]==['57a710daa0038c80d1c9a12728ff548ce8441201','93e3f4fae6a685f124cfb57fd785cc6da32eb073']
+assert len(targets)==2 and [t[1] for t in targets]==['683b60690f7e1600faccb1fa3ec99dc32e5b8065','2c34bf75ebd9530199fa1eec91fe346d9179dd4d']
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
