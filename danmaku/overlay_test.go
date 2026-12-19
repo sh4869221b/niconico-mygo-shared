@@ -3,9 +3,54 @@ package danmaku
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
+
+func TestFixedBurstGlyphHint(t *testing.T) {
+	const count = 64
+	for _, tc := range []struct {
+		name, body string
+		position   Position
+		width      float32
+		want       int
+	}{
+		{"fitted", strings.Repeat("あ", 96), Top, 640, 96},
+		{"clipped", strings.Repeat("あ", 96), Bottom, 1280, 52},
+		{"multiline", strings.Repeat("い", 30) + "\n" + strings.Repeat("う", 26), Bottom, 480, 56},
+		{"spaced", "左" + strings.Repeat("　", 96) + "右", Top, 640, 24},
+		{"moving", strings.Repeat("あ", 96), Scroll, 640, 24},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cues := make([]Cue, count)
+			for i := range cues {
+				cues[i] = Cue{Row: uint16(i), Body: tc.body, End: FixedLifetime, Style: Style{Position: tc.position, Size: 26}}
+				if tc.position == Scroll {
+					cues[i].End = ScrollLifetime
+				}
+			}
+			// Supply geometry independently of the host's font fallback.
+			start := &StartMetrics{Entries: map[MeasureKey]Metrics{cues[0].MeasureKey(): {
+				Width: tc.width, Height: 20, FontSize: 16, FitWidth: 640,
+			}}}
+			var d Overlay
+			rec := ui.NewRecorder(func(c *ui.Context) {
+				d.Draw(c, ui.Rect{W: 640, H: 360}, cues, 1000, start)
+			}, ui.RecorderOptions{Width: 640, Height: 360})
+			defer rec.Close()
+			rec.Frame(0)
+			want := 2 * count * tc.want
+			if len(d.Active) != count || d.glyphEstimate < want || d.glyphEstimate > want+128 {
+				t.Fatalf("active %d, glyph hint %d, want %d plus at most one scratch buffer", len(d.Active), d.glyphEstimate, want)
+			}
+			rec.Frame(time.Second)
+			if d.glyphEstimate != 0 {
+				t.Fatal("paused frame reserved another burst")
+			}
+		})
+	}
+}
 
 func TestFixedHitIgnoresTrailingSpaces(t *testing.T) {
 	label := Label{Body: "ABC          \nABC　　　", FontSize: 26, Style: Style{Position: Top}}

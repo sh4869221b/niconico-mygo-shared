@@ -2,6 +2,7 @@ package danmaku
 
 import (
 	"slices"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
@@ -159,6 +160,7 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 		d.Active = active
 	}
 	d.glyphEstimate = d.ReserveBurst(comments[d.Next:], ms)
+	extra := 0
 	for d.Next < len(comments) && comments[d.Next].Start <= ms {
 		c := comments[d.Next]
 		if c.End <= d.placement.cut {
@@ -181,7 +183,15 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 				layout = held[c.Row]
 			}
 			d.Layouts = append(d.Layouts, layout)
+			if d.glyphEstimate > 0 && c.Style.Position != Scroll && len(c.Body) > burstRunes && d.glyphEstimate+extra < burstGlyphLimit {
+				extra += fixedGlyphsBeyondHint(c.Body, box.Width, d.Width)
+			}
 		}
+	}
+	if extra > 0 {
+		// LabelPainter can briefly need both passes for a 64-glyph
+		// scratch buffer before it drops spaces from the final scene.
+		d.glyphEstimate = min(burstGlyphLimit, d.glyphEstimate+extra+2*64)
 	}
 	clear(held)
 	if len(d.Active) == 0 {
@@ -220,6 +230,29 @@ func (d *Overlay) liveLayouts(ms int64) []ui.LabelLayout {
 	return held
 }
 
+// Bound the expanded hint by the previous maximum for 15,000 rows.
+const (
+	burstRunes      = 24
+	burstGlyphLimit = 2 * burstRunes * 15000
+)
+
+// Most of a long scrolling line is outside the clip. Fixed captions
+// shrink to fit, so their visible text can far exceed the initial hint.
+// Only count the extra non-space glyphs and allow for partial glyphs
+// at the edges when even the fitted line is wider than the viewport.
+func fixedGlyphsBeyondHint(body string, width, viewport float32) int {
+	n := 0
+	for _, r := range body {
+		if !unicode.IsSpace(r) {
+			n++
+		}
+	}
+	if width > viewport {
+		n = min(n, int(float32(n)*viewport/width)+4)
+	}
+	return 2 * max(0, n-burstRunes)
+}
+
 // ReserveBurst avoids repeated growth and copying when a frame admits
 // many labels at once. Each rune can contribute both stroke and fill.
 // Limit the hint for long, mostly clipped lines. Painting grows normally
@@ -237,7 +270,7 @@ func (d *Overlay) ReserveBurst(pending []Cue, ms int64) int {
 		}
 		if c.End > ms {
 			count++
-			glyphs += 2 * min(24, utf8.RuneCountInString(c.Body))
+			glyphs += 2 * min(burstRunes, utf8.RuneCountInString(c.Body))
 		}
 	}
 	d.Active = slices.Grow(d.Active, count)

@@ -42,3 +42,19 @@ CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^Bench
 ```sh
 CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^BenchmarkOverlayRebuild$' -benchtime=500ms -count=7 -benchmem
 ```
+
+## 長い固定字幕の初回描画
+
+移動コメントの初期確保は従来どおり 1 件あたり最大 24 文字分です。大量の固定字幕は、縮小後の実測幅と空白を除いた文字数から追加の字形数を見積もります。追加後の見積もりは 15,000 件での従来の上限内に収めます。見積もりを超えても描画は続きます。
+
+上と同じ Linux 環境の 960×540 Recorder で、上固定と下固定を交互に同時表示しました。新しい Overlay の最初のフレームを 2 回ずつ 7 セット、変更前の 3ba9957 と交互に計測した中央値です。割り当て量は 1 フレームで確保した総量で、容量は描画後に配列に収まる字形数です。
+
+| 条件 | 記録した字形数 | 割り当て量 | 描画後の容量 |
+| --- | ---: | ---: | ---: |
+| 同じ長文 800 件 | 260,000 | 95.17 → 20.45 MB | 292,522 → 262,599 |
+| 異なる長文 800 件 | 260,000 | 204.26 → 129.65 MB | 292,522 → 264,192 |
+| 6 行の字幕 256 件 | 36,864 | 28.93 → 21.30 MB | 39,367 → 37,091 |
+
+```sh
+CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^BenchmarkFixedBurst$' -benchtime=2x -count=7 -benchmem
+```
