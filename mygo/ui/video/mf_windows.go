@@ -860,19 +860,31 @@ func (e *mfEngine) SetLoop(loop bool) {
 
 func (e *mfEngine) SetRate(r float64) {
 	callSetDouble(e.engine, engineSetDefaultRate, r)
-	callSetDouble(e.engine, engineSetPlaybackRate, r)
+	e.setCurrentRate(r)
 }
 
-// TrySetRate only changes the current rate. The default is used when a source
-// opens; callers that replace a source reapply the chosen rate after startup.
+func (e *mfEngine) setCurrentRate(r float64) uintptr {
+	result := callSetDouble(e.engine, engineSetPlaybackRate, r)
+	if runtime.GOARCH == "arm64" && !failed(result) {
+		// On ARM64 a single accepted change can leave both the clock and
+		// picture frozen even though GetPlaybackRate reports r. Reassert
+		// it once. The first call already committed the change.
+		callSetDouble(e.engine, engineSetPlaybackRate, r)
+	}
+	return result
+}
+
 func (e *mfEngine) TrySetRate(r float64) error {
 	if e.ex != 0 && uint32(callSetDouble(e.ex, engineExIsRateSupported, r)) == 0 {
 		return fmt.Errorf("Media Foundation does not support playback rate %.2f for this source", r)
 	}
-	result := callSetDouble(e.engine, engineSetPlaybackRate, r)
+	result := e.setCurrentRate(r)
 	if failed(result) {
 		return fmt.Errorf("Media Foundation rejected playback rate %.2f (0x%08X)", r, uint32(result))
 	}
+	// Play resumes at the default rate. Only update it once the current
+	// rate has been accepted, so a rejected choice cannot affect resume.
+	callSetDouble(e.engine, engineSetDefaultRate, r)
 	return nil
 }
 

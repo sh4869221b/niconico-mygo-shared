@@ -17,9 +17,14 @@ import (
 
 func TestMediaFoundationPlaybackRate(t *testing.T) {
 	supported, fail := true, false
-	var queries, writes int
-	var queriedRate, setRate float64
+	var queries, writes, defaults int
+	var queriedRate, setRate, resumeRate float64
 	vtable := [engineExIsRateSupported + 1]uintptr{
+		engineSetDefaultRate: syscall.NewCallback(func(_, rate uintptr) uintptr {
+			defaults++
+			resumeRate = math.Float64frombits(uint64(rate))
+			return 0
+		}),
 		engineExIsRateSupported: syscall.NewCallback(func(_, rate uintptr) uintptr {
 			queries++
 			queriedRate = math.Float64frombits(uint64(rate))
@@ -48,6 +53,9 @@ func TestMediaFoundationPlaybackRate(t *testing.T) {
 	if err := p.TrySetRate(1.5); err != nil || queriedRate != 1.5 || setRate != 1.5 || p.Rate() != 1.5 {
 		t.Fatalf("1.5× not applied: query %g, write %g, current %g, err %v", queriedRate, setRate, p.Rate(), err)
 	}
+	if defaults != 1 || resumeRate != 1.5 {
+		t.Fatalf("accepted rate not saved for resume: writes %d, rate %g", defaults, resumeRate)
+	}
 	supported = false
 	if err := p.TrySetRate(0.75); err == nil || writes != 1 || queriedRate != 0.75 || p.Rate() != 1.5 {
 		t.Fatalf("unsupported speed was written: queries %d, writes %d, current %g, err %v", queries, writes, p.Rate(), err)
@@ -55,6 +63,9 @@ func TestMediaFoundationPlaybackRate(t *testing.T) {
 	supported, fail = true, true
 	if err := p.TrySetRate(2); err == nil || writes != 2 || setRate != 2 || p.Rate() != 1.5 {
 		t.Fatalf("failed change altered speed: writes %d, requested %g, current %g, err %v", writes, setRate, p.Rate(), err)
+	}
+	if defaults != 1 || resumeRate != 1.5 {
+		t.Fatalf("rejected rate changed resume: writes %d, rate %g", defaults, resumeRate)
 	}
 }
 
@@ -87,7 +98,7 @@ func TestMediaFoundationPlaybackRateOnLocalVideo(t *testing.T) {
 	}
 	mf.PresentStart()
 
-	const getPlaybackRate = 23 // IMFMediaEngine::GetPlaybackRate
+	const getDefaultPlaybackRate, getPlaybackRate = 21, 23
 	for _, rate := range []float64{1.5, 1} {
 		if err := p.TrySetRate(rate); err != nil {
 			t.Fatal(err)
@@ -98,9 +109,11 @@ func TestMediaFoundationPlaybackRateOnLocalVideo(t *testing.T) {
 			if _, err := mf.State(); err != nil {
 				t.Fatal(err)
 			}
-			return callGetDouble(mf.engine, getPlaybackRate) == rate
+			return callGetDouble(mf.engine, getPlaybackRate) == rate &&
+				callGetDouble(mf.engine, getDefaultPlaybackRate) == rate
 		}) {
-			t.Fatalf("Media Foundation kept rate %g after selecting %g", callGetDouble(mf.engine, getPlaybackRate), rate)
+			t.Fatalf("after selecting %g: current %g, default %g", rate,
+				callGetDouble(mf.engine, getPlaybackRate), callGetDouble(mf.engine, getDefaultPlaybackRate))
 		}
 		if p.Rate() != rate || call(mf.engine, engineIsPaused) == 0 {
 			t.Fatalf("changing to %g did not keep the engine paused", rate)
