@@ -209,3 +209,108 @@ func TestRepackSourceRows(t *testing.T) {
 		}
 	}
 }
+
+// The renderer sees both the growth and the repack, including the
+// generation changes for a texture that doubled several times.
+func TestRepackForMatchesSeparateGrowth(t *testing.T) {
+	for _, bpp := range []int{1, 4} {
+		for _, tc := range []struct {
+			name  string
+			area  int
+			size  image.Point
+			force bool
+		}{
+			{"Same", 0, image.Point{}, false},
+			{"Forced", 0, image.Point{}, true},
+			{"Area", 40000, image.Point{}, false},
+			{"Wide", 0, image.Pt(333, 23), false},
+			{"Empty", 0, image.Point{}, true},
+			{"Edges", 0, image.Point{}, true},
+			{"Full", 0, image.Point{}, true},
+		} {
+			a := NewAtlas(bpp, 64, 96)
+			for i := range a.Pix {
+				a.Pix[i] = byte(i*71 + i/257)
+			}
+			var rects []image.Rectangle
+			for i := range 32 {
+				w, h := 2+i%11, 2+i%9
+				x, y, ok := a.Alloc(w, h)
+				if !ok {
+					t.Fatal("source does not fit")
+				}
+				a.Put(x, y, w, h, bytes.Repeat([]byte{byte(17 + i)}, w*h*bpp), w*bpp)
+				if i%3 != 0 {
+					rects = append(rects, image.Rect(x, y, x+w, y+h))
+				}
+			}
+			x, y, ok := a.AllocTransient(5, 5)
+			if !ok {
+				t.Fatal("transient did not fit")
+			}
+			a.Put(x, y, 5, 5, bytes.Repeat([]byte{231}, 25*bpp), 5*bpp)
+			switch tc.name {
+			case "Empty":
+				rects = nil
+			case "Edges":
+				// Growth keeps the original shelf rows, not old transient pixels
+				// or data beyond the old stride.
+				rects = append(rects, image.Rect(62, 0, 67, 94), image.Rect(2, 93, 7, 99))
+			case "Full":
+				// Reuse valid sources until even the enlarged texture cannot hold them.
+				rects = slices.Repeat(rects, 64)
+			}
+			ref := *a
+			ref.Pix = slices.Clone(a.Pix)
+			ref.GrowFor(tc.area, tc.size, tc.force)
+			want, fits := ref.Repack(rects)
+			got, ok := a.RepackFor(rects, tc.area, tc.size, tc.force)
+			if fits != (tc.name != "Full") || ok != fits || !slices.Equal(got, want) ||
+				a.W != ref.W || a.H != ref.H || a.Generation() != ref.Generation() || a.Version() != ref.Version() ||
+				!bytes.Equal(a.Pix, ref.Pix) || !slices.Equal(a.log, ref.log) ||
+				!slices.Equal(a.shelves, ref.shelves) || !slices.Equal(a.transient, ref.transient) ||
+				a.bottom != ref.bottom || a.top != ref.top {
+				t.Fatalf("%s at %d B/px, fits %v/%v: changed texels, packing or renderer state", tc.name, bpp, ok, fits)
+			}
+		}
+	}
+}
+
+// Measure the repack when new glyphs outgrow the texture. The source
+// represents already painted shelves, including unused glyphs.
+func BenchmarkAtlasRepack(b *testing.B) {
+	for _, tc := range []struct {
+		name               string
+		bpp, edge, n, w, h int
+		grow               bool
+	}{
+		{"Mask", 1, 1024, 114, 72, 68, true},
+		{"Color", 4, 256, 4, 52, 47, true},
+		{"Small", 1, 512, 110, 36, 36, true},
+		{"SameSize", 1, 1024, 114, 72, 68, false},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			base := NewAtlas(tc.bpp, tc.edge, tc.edge)
+			for i := range base.Pix {
+				base.Pix[i] = byte(i*71 + i/257)
+			}
+			var rects []image.Rectangle
+			for i := range tc.n {
+				w, h := tc.w+i%5-2, tc.h+i%7-3
+				x, y, ok := base.Alloc(w, h)
+				if !ok {
+					b.Fatal("source does not fit")
+				}
+				rects = append(rects, image.Rect(x, y, x+w, y+h))
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				a := *base
+				_, ok := a.RepackFor(rects, 0, image.Point{}, tc.grow)
+				if !ok {
+					b.Fatal("repack failed")
+				}
+			}
+		})
+	}
+}

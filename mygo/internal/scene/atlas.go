@@ -216,6 +216,17 @@ func (a *Atlas) Grow() bool {
 // dimensions and area fit. With force, grow at least once if possible.
 // Count every step for renderers, but allocate only the final pixels.
 func (a *Atlas) GrowFor(area int, size image.Point, force bool) bool {
+	old, stride := a.grow(area, size, force)
+	if old == nil {
+		return false
+	}
+	a.copyShelves(old, stride)
+	return true
+}
+
+// grow allocates the new texture, leaving the old pixels and their row
+// stride to the caller. A nil slice means no growth.
+func (a *Atlas) grow(area int, size image.Point, force bool) ([]byte, int) {
 	w, h := a.W, a.H
 	for w > 0 && h > 0 && (force || area > w*h || size.X > w || size.Y > h) && (w < MaxAtlasSize || h < MaxAtlasSize) {
 		w, h = min(w*2, MaxAtlasSize), min(h*2, MaxAtlasSize)
@@ -223,21 +234,31 @@ func (a *Atlas) GrowFor(area int, size image.Point, force bool) bool {
 		force = false
 	}
 	if w == a.W && h == a.H {
-		return false
+		return nil, 0
 	}
-	pix := make([]byte, w*h*a.BPP)
-	for j := 0; j < a.bottom; j++ {
-		copy(pix[j*w*a.BPP:], a.Pix[j*a.W*a.BPP:(j+1)*a.W*a.BPP])
-	}
-	a.W, a.H, a.Pix = w, h, pix
+	old, stride := a.Pix, a.W*a.BPP
+	a.W, a.H, a.Pix = w, h, make([]byte, w*h*a.BPP)
 	a.ResetTransient()
-	return true
+	return old, stride
+}
+
+func (a *Atlas) copyShelves(old []byte, stride int) {
+	for j := 0; j < a.bottom; j++ {
+		copy(a.Pix[j*a.W*a.BPP:], old[j*stride:(j+1)*stride])
+	}
 }
 
 // Repack frees the atlas and allocates rects, lasting rectangles of it,
 // again, tallest first, moving their pixels along. It returns where each
 // went, or false, changing nothing, when they do not fit.
 func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
+	return a.RepackFor(rects, 0, image.Point{}, false)
+}
+
+// RepackFor combines GrowFor and Repack. When the atlas grows, copy
+// lasting bitmaps straight to their final positions in the new texture.
+func (a *Atlas) RepackFor(rects []image.Rectangle, area int, size image.Point, force bool) ([]image.Point, bool) {
+	old, stride := a.grow(area, size, force)
 	order := make([]int, len(rects))
 	for i := range order {
 		order[i] = i
@@ -250,17 +271,44 @@ func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
 	for _, i := range order {
 		x, y, ok := plan.Alloc(rects[i].Dx(), rects[i].Dy())
 		if !ok {
+			// A failed repack still leaves the enlarged atlas usable.
+			if old != nil {
+				a.copyShelves(old, stride)
+			}
 			return nil, false
 		}
 		pos[i] = image.Pt(x, y)
 	}
+	if old == nil {
+		a.repackInPlace(rects, order, pos, plan.bottom)
+	} else {
+		// Only lasting rows would survive GrowFor. The rest of the
+		// new texture, including padding, is already zero.
+		kept := image.Rect(0, 0, stride/a.BPP, a.bottom)
+		for i, r := range rects {
+			r = r.Intersect(kept)
+			row := r.Dx() * a.BPP
+			for j := 0; j < r.Dy(); j++ {
+				src := (r.Min.Y+j)*stride + r.Min.X*a.BPP
+				dst := ((pos[i].Y+j)*a.W + pos[i].X) * a.BPP
+				copy(a.Pix[dst:][:row], old[src:][:row])
+			}
+		}
+	}
+	a.shelves, a.bottom = plan.shelves, plan.bottom
+	a.ResetTransient()
+	a.changedAll()
+	return pos, true
+}
+
+func (a *Atlas) repackInPlace(rects []image.Rectangle, order []int, pos []image.Point, bottom int) {
 	// A dense frame can retain thousands of glyphs. Use free rows as
 	// scratch when possible. Otherwise, keep one contiguous copy.
 	size := 0
 	for _, r := range rects {
 		size += r.Dx() * r.Dy() * a.BPP
 	}
-	if !a.compactRows(rects, order, pos, plan.bottom, size) {
+	if !a.compactRows(rects, order, pos, bottom, size) {
 		saved := make([]byte, 0, size)
 		for _, r := range rects {
 			row := r.Dx() * a.BPP
@@ -279,10 +327,6 @@ func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
 			}
 		}
 	}
-	a.shelves, a.bottom = plan.shelves, plan.bottom
-	a.ResetTransient()
-	a.changedAll()
-	return pos, true
 }
 
 // Try to use the bottom of this atlas as scratch. Each source shelf

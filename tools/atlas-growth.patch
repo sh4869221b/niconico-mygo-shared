@@ -1,0 +1,198 @@
+diff --git a/mygo/internal/scene/atlas.go b/mygo/internal/scene/atlas.go
+index a61ef3b..6386234 100644
+--- a/mygo/internal/scene/atlas.go
++++ b/mygo/internal/scene/atlas.go
+@@ -218,0 +219,11 @@ func (a *Atlas) GrowFor(area int, size image.Point, force bool) bool {
++	old, stride := a.grow(area, size, force)
++	if old == nil {
++		return false
++	}
++	a.copyShelves(old, stride)
++	return true
++}
++
++// grow allocates the new texture, leaving the old pixels and their row
++// stride to the caller. A nil slice means no growth.
++func (a *Atlas) grow(area int, size image.Point, force bool) ([]byte, int) {
+@@ -226 +237 @@ func (a *Atlas) GrowFor(area int, size image.Point, force bool) bool {
+-		return false
++		return nil, 0
+@@ -228 +239,7 @@ func (a *Atlas) GrowFor(area int, size image.Point, force bool) bool {
+-	pix := make([]byte, w*h*a.BPP)
++	old, stride := a.Pix, a.W*a.BPP
++	a.W, a.H, a.Pix = w, h, make([]byte, w*h*a.BPP)
++	a.ResetTransient()
++	return old, stride
++}
++
++func (a *Atlas) copyShelves(old []byte, stride int) {
+@@ -230 +247 @@ func (a *Atlas) GrowFor(area int, size image.Point, force bool) bool {
+-		copy(pix[j*w*a.BPP:], a.Pix[j*a.W*a.BPP:(j+1)*a.W*a.BPP])
++		copy(a.Pix[j*a.W*a.BPP:], old[j*stride:(j+1)*stride])
+@@ -232,3 +248,0 @@ func (a *Atlas) GrowFor(area int, size image.Point, force bool) bool {
+-	a.W, a.H, a.Pix = w, h, pix
+-	a.ResetTransient()
+-	return true
+@@ -240,0 +255,7 @@ func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
++	return a.RepackFor(rects, 0, image.Point{}, false)
++}
++
++// RepackFor combines GrowFor and Repack. When the atlas grows, copy
++// lasting bitmaps straight to their final positions in the new texture.
++func (a *Atlas) RepackFor(rects []image.Rectangle, area int, size image.Point, force bool) ([]image.Point, bool) {
++	old, stride := a.grow(area, size, force)
+@@ -252,0 +274,4 @@ func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
++			// A failed repack still leaves the enlarged atlas usable.
++			if old != nil {
++				a.copyShelves(old, stride)
++			}
+@@ -256,0 +282,23 @@ func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
++	if old == nil {
++		a.repackInPlace(rects, order, pos, plan.bottom)
++	} else {
++		// Only lasting rows would survive GrowFor. The rest of the
++		// new texture, including padding, is already zero.
++		kept := image.Rect(0, 0, stride/a.BPP, a.bottom)
++		for i, r := range rects {
++			r = r.Intersect(kept)
++			row := r.Dx() * a.BPP
++			for j := 0; j < r.Dy(); j++ {
++				src := (r.Min.Y+j)*stride + r.Min.X*a.BPP
++				dst := ((pos[i].Y+j)*a.W + pos[i].X) * a.BPP
++				copy(a.Pix[dst:][:row], old[src:][:row])
++			}
++		}
++	}
++	a.shelves, a.bottom = plan.shelves, plan.bottom
++	a.ResetTransient()
++	a.changedAll()
++	return pos, true
++}
++
++func (a *Atlas) repackInPlace(rects []image.Rectangle, order []int, pos []image.Point, bottom int) {
+@@ -263 +311 @@ func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
+-	if !a.compactRows(rects, order, pos, plan.bottom, size) {
++	if !a.compactRows(rects, order, pos, bottom, size) {
+@@ -282,4 +329,0 @@ func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
+-	a.shelves, a.bottom = plan.shelves, plan.bottom
+-	a.ResetTransient()
+-	a.changedAll()
+-	return pos, true
+diff --git a/mygo/internal/scene/atlas_test.go b/mygo/internal/scene/atlas_test.go
+index df6969b..dad58bb 100644
+--- a/mygo/internal/scene/atlas_test.go
++++ b/mygo/internal/scene/atlas_test.go
+@@ -211,0 +212,105 @@ func TestRepackSourceRows(t *testing.T) {
++
++// The renderer sees both the growth and the repack, including the
++// generation changes for a texture that doubled several times.
++func TestRepackForMatchesSeparateGrowth(t *testing.T) {
++	for _, bpp := range []int{1, 4} {
++		for _, tc := range []struct {
++			name  string
++			area  int
++			size  image.Point
++			force bool
++		}{
++			{"Same", 0, image.Point{}, false},
++			{"Forced", 0, image.Point{}, true},
++			{"Area", 40000, image.Point{}, false},
++			{"Wide", 0, image.Pt(333, 23), false},
++			{"Empty", 0, image.Point{}, true},
++			{"Edges", 0, image.Point{}, true},
++			{"Full", 0, image.Point{}, true},
++		} {
++			a := NewAtlas(bpp, 64, 96)
++			for i := range a.Pix {
++				a.Pix[i] = byte(i*71 + i/257)
++			}
++			var rects []image.Rectangle
++			for i := range 32 {
++				w, h := 2+i%11, 2+i%9
++				x, y, ok := a.Alloc(w, h)
++				if !ok {
++					t.Fatal("source does not fit")
++				}
++				a.Put(x, y, w, h, bytes.Repeat([]byte{byte(17 + i)}, w*h*bpp), w*bpp)
++				if i%3 != 0 {
++					rects = append(rects, image.Rect(x, y, x+w, y+h))
++				}
++			}
++			x, y, ok := a.AllocTransient(5, 5)
++			if !ok {
++				t.Fatal("transient did not fit")
++			}
++			a.Put(x, y, 5, 5, bytes.Repeat([]byte{231}, 25*bpp), 5*bpp)
++			switch tc.name {
++			case "Empty":
++				rects = nil
++			case "Edges":
++				// Growth keeps the original shelf rows, not old transient pixels
++				// or data beyond the old stride.
++				rects = append(rects, image.Rect(62, 0, 67, 94), image.Rect(2, 93, 7, 99))
++			case "Full":
++				// Reuse valid sources until even the enlarged texture cannot hold them.
++				rects = slices.Repeat(rects, 64)
++			}
++			ref := *a
++			ref.Pix = slices.Clone(a.Pix)
++			ref.GrowFor(tc.area, tc.size, tc.force)
++			want, fits := ref.Repack(rects)
++			got, ok := a.RepackFor(rects, tc.area, tc.size, tc.force)
++			if fits != (tc.name != "Full") || ok != fits || !slices.Equal(got, want) ||
++				a.W != ref.W || a.H != ref.H || a.Generation() != ref.Generation() || a.Version() != ref.Version() ||
++				!bytes.Equal(a.Pix, ref.Pix) || !slices.Equal(a.log, ref.log) ||
++				!slices.Equal(a.shelves, ref.shelves) || !slices.Equal(a.transient, ref.transient) ||
++				a.bottom != ref.bottom || a.top != ref.top {
++				t.Fatalf("%s at %d B/px, fits %v/%v: changed texels, packing or renderer state", tc.name, bpp, ok, fits)
++			}
++		}
++	}
++}
++
++// Measure the repack when new glyphs outgrow the texture. The source
++// represents already painted shelves, including unused glyphs.
++func BenchmarkAtlasRepack(b *testing.B) {
++	for _, tc := range []struct {
++		name               string
++		bpp, edge, n, w, h int
++		grow               bool
++	}{
++		{"Mask", 1, 1024, 114, 72, 68, true},
++		{"Color", 4, 256, 4, 52, 47, true},
++		{"Small", 1, 512, 110, 36, 36, true},
++		{"SameSize", 1, 1024, 114, 72, 68, false},
++	} {
++		b.Run(tc.name, func(b *testing.B) {
++			base := NewAtlas(tc.bpp, tc.edge, tc.edge)
++			for i := range base.Pix {
++				base.Pix[i] = byte(i*71 + i/257)
++			}
++			var rects []image.Rectangle
++			for i := range tc.n {
++				w, h := tc.w+i%5-2, tc.h+i%7-3
++				x, y, ok := base.Alloc(w, h)
++				if !ok {
++					b.Fatal("source does not fit")
++				}
++				rects = append(rects, image.Rect(x, y, x+w, y+h))
++			}
++			b.ReportAllocs()
++			for b.Loop() {
++				a := *base
++				_, ok := a.RepackFor(rects, 0, image.Point{}, tc.grow)
++				if !ok {
++					b.Fatal("repack failed")
++				}
++			}
++		})
++	}
++}
+diff --git a/mygo/internal/text/raster.go b/mygo/internal/text/raster.go
+index a33bd1b..0184809 100644
+--- a/mygo/internal/text/raster.go
++++ b/mygo/internal/text/raster.go
+@@ -292,2 +292 @@ func (s *System) makeRoom(color bool, want int, size image.Point, grow bool) {
+-	a.GrowFor(need*2, size, grow)
+-	pos, ok := a.Repack(rects)
++	pos, ok := a.RepackFor(rects, need*2, size, grow)

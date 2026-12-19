@@ -35,6 +35,8 @@
 
 [GPU 描画用の配列の確保方法の変更](tools/instance-capacity.patch) は `internal/gpu/gpu.go` と `internal/gpu/glyph_test.go` に適用します。字形が少しずつ増えるときに限り、配列の拡張時に直前の容量の 4 分の 1 と 2,048 要素の小さいほうを上限に余裕を持たせます。初回の見積もりと描画順は変わりません。
 
+[文字画像の再配置の変更](tools/atlas-growth.patch) は `internal/scene/atlas.go`、`internal/scene/atlas_test.go`、`internal/text/raster.go` に適用します。文字画像を格納する領域の拡大と再配置が重なる場合に、必要な画像を新しい位置へ直接コピーします。拡大後の寸法、画像の配置、描画に使うテクスチャの更新通知は従来どおりです。
+
 ## ビルドに関連する通知
 
 [third_party/](third_party/) の本文は Niconeon v0.1.13 の同名ファイルです。アプリの配布時は使用したツールチェーンとモジュールのバージョンに合わせて同梱してください。

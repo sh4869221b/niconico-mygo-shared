@@ -289,8 +289,7 @@ func (s *System) makeRoom(color bool, want int, size image.Point, grow bool) {
 		need += (int(e.W) + 1) * (int(e.H) + 1)
 	}
 	// Shelves waste room: keep the atlas at most half full.
-	a.GrowFor(need*2, size, grow)
-	pos, ok := a.Repack(rects)
+	pos, ok := a.RepackFor(rects, need*2, size, grow)
 	if !ok {
 		a.Reset()
 		for k, e := range s.glyphs {
