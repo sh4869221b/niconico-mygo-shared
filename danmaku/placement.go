@@ -22,7 +22,7 @@ type placement struct {
 	cuts             []int64
 	cut, nextCut     int64
 	moving           [2]scrollIndex // actual width, then preferred horizontal margin
-	fixed, scrolling []*placementGroup
+	fixed, scrolling placementGroups
 	// Scratch for one placement. No glyphs or source text are retained.
 	edges, scratch []overlapEdge
 	// Conflicts before bottom reflection for adjacent fixed captions:
@@ -154,7 +154,8 @@ func (p *placement) restart(cues []Cue, ms int64, resized bool) int {
 		p.noFit = [2]float32{}
 		p.fixedNext = 0
 		p.resetMoving()
-		p.fixed, p.scrolling = nil, nil
+		p.fixed.reset()
+		p.scrolling.reset()
 		p.fixedOrder = p.fixedOrder[:0]
 		p.fixedFrom, p.fixedScanned = 0, 0
 	}
@@ -275,11 +276,11 @@ func (p *placement) place(cues []Cue, i, end int, m Metrics, width, height float
 	if p.burst {
 		p.occupied.add(c.band, 1)
 	} else if c.position != Scroll {
-		p.fixed = p.addGroup(p.fixed, i)
+		p.fixed.add(i, c.Width)
 	} else if len(p.fixedOrder) > MeasuresPerFrame {
 		// Only a fixed caption beyond the priority slots can still need
 		// this moving label in its conflict index.
-		p.scrolling = p.addGroup(p.scrolling, i)
+		p.scrolling.add(i, c.Width)
 	}
 	return c.Box
 }
@@ -290,9 +291,7 @@ func (p *placement) collectConflicts(cues []Cue, i, end, next int, width, height
 	if c.position == Scroll {
 		p.moving[0].collect(p, cues, i, width, LabelWidthAllowance, false)
 		p.moving[1].collect(p, cues, i, width, margin, true)
-		for _, group := range p.fixed {
-			group.collect(p, *c, end, width, margin)
-		}
+		p.fixed.collect(p, *c, end, width, margin)
 		return
 	}
 
@@ -308,16 +307,14 @@ func (p *placement) collectConflicts(cues []Cue, i, end, next int, width, height
 	if reuse {
 		p.fixedRun.add(p.boxes[i-1].band, 1)
 	} else {
-		for _, group := range p.fixed {
-			group.collect(p, *c, i, width, margin)
-		}
+		p.fixed.collect(p, *c, i, width, margin)
 		if more {
 			p.fixedRun = append(p.fixedRun[:0], p.edges...)
 		}
 	}
 
 	// Equal widths also meet exactly the same scrolling labels.
-	if reuse && len(p.scrolling) > 0 && p.boxes[i-1].Width == c.Width {
+	if reuse && len(p.scrolling.roots) > 0 && p.boxes[i-1].Width == c.Width {
 		p.withPaths.add(p.boxes[i-1].band, 1)
 		p.edges = append(p.edges, p.withPaths...)
 		return
@@ -325,10 +322,8 @@ func (p *placement) collectConflicts(cues []Cue, i, end, next int, width, height
 	if reuse {
 		p.edges = append(p.edges, p.fixedRun...)
 	}
-	for _, group := range p.scrolling {
-		group.collect(p, *c, end, width, margin)
-	}
-	if more && len(p.scrolling) > 0 {
+	p.scrolling.collect(p, *c, end, width, margin)
+	if more && len(p.scrolling.roots) > 0 {
 		p.withPaths = append(p.withPaths[:0], p.edges...)
 	}
 }

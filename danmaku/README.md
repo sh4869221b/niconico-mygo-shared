@@ -139,3 +139,20 @@ CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^Bench
 ```sh
 CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^BenchmarkFixedSequence$' -benchtime=12x -count=9 -benchmem
 ```
+
+## 移動と固定の交差を調べる索引
+
+移動と固定で行番号をそれぞれ 1 本の配列に追加します。グループをまとめるときは行番号の範囲と幅の上下限を引き継ぎます。中の行番号を時刻順や幅順に並べ替えても、グループごとの範囲は変わりません。再配置で子グループと縦方向の境界を破棄し、行番号と最上位グループの配列を再利用します。
+
+8843a12 と交互に 9 セット計測した中央値です。上固定は前節の条件で 12 回ずつ、ほかは各 400 ms ずつ測りました。
+
+| 条件 | 時間 | 割り当て量 | 割り当て回数 |
+| --- | ---: | ---: | ---: |
+| 上固定 4,200 件 | 6.74 → 5.72 ms | 895 → 28 KB | 13,067 → 86 |
+| 10 ms 間隔、320 件の配置 | 1.94 → 1.82 ms | 103 → 59 KB | 1,213 → 337 |
+| 15,000 件のシーク | 1.27 → 1.18 ms | 123 → 75 KB | 1,604 → 696 |
+| 15,000 件の絞り込み | 1.18 → 1.12 ms | 110 → 75 KB | 1,470 → 659 |
+
+```sh
+CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^Benchmark(DanmakuSeekLanes|OverlayRebuild|FixedReservation)$' -benchtime=400ms -count=9 -benchmem
+```

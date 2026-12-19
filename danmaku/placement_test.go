@@ -377,6 +377,49 @@ func TestScrollIndexRefilter(t *testing.T) {
 	}
 }
 
+func TestPlacementGroupsAfterPartition(t *testing.T) {
+	// Add rows out of order as with priority reservations. Reorder
+	// each new group independently before growing and merging again.
+	var groups placementGroups
+	for _, count := range []int{1025, 83} {
+		rows := make([]int, count)
+		boxes := make([]plannedComment, count)
+		for i := range rows {
+			row := (71*i + 39) % count
+			rows[i] = row
+			boxes[row].Width = float32(12+row%29) + 0.5
+			groups.add(row, boxes[row].Width)
+			last := &groups.roots[len(groups.roots)-1]
+			n := len(last.rows)
+			if want := (i + 1) & -(i + 1); n != want {
+				t.Fatalf("after row %d: merged %d rows, want %d", i, n, want)
+			}
+			want := summarizeGroup(boxes, slices.Clone(rows[i+1-n:i+1]))
+			slices.Sort(want.rows)
+			slices.Sort(last.rows)
+			if !slices.Equal(last.rows, want.rows) || last.first != want.first || last.last != want.last ||
+				last.minWidth != want.minWidth || last.maxWidth != want.maxWidth {
+				t.Fatalf("after row %d: wrong group of %d rows", i, n)
+			}
+			if last.child[0] != nil || last.bands != nil {
+				t.Fatalf("reused a stale child or coverage after row %d", i)
+			}
+			slices.Reverse(last.rows)
+			last.child[0] = want
+			last.bands = coverage{{Y: 1, delta: 1}, {Y: 3, delta: -1}}
+		}
+		groups.reset()
+		if len(groups.rows) != 0 || len(groups.roots) != 0 {
+			t.Fatal("kept active groups after restart")
+		}
+		for _, old := range groups.roots[:cap(groups.roots)] {
+			if old.rows != nil || old.child[0] != nil || old.bands != nil {
+				t.Fatal("retained a discarded group")
+			}
+		}
+	}
+}
+
 func TestPlacementGroupBandsOnDemand(t *testing.T) {
 	p := placement{boxes: []plannedComment{
 		{position: Top, Box: Box{End: FixedLifetime, Width: 100}, band: verticalBand{1, 3}},
@@ -473,7 +516,7 @@ func TestDanmakuMixedFixedWidths(t *testing.T) {
 		}
 		if !staggered {
 			// Later fixed labels query the whole moving group at once.
-			for _, g := range d.placement.scrolling {
+			for _, g := range d.placement.scrolling.roots {
 				if g.child[0] != nil {
 					t.Fatal("re-expanded identical moving paths")
 				}
@@ -482,7 +525,7 @@ func TestDanmakuMixedFixedWidths(t *testing.T) {
 			// Each aggregate splits at most once into all-wide and
 			// all-narrow groups. The paint list retains the input order.
 			d.placement.edges = d.placement.edges[:0]
-			for _, g := range d.placement.fixed {
+			for _, g := range d.placement.fixed.roots {
 				g.collect(&d.placement, d.placement.boxes[0], len(cues), 640, 12)
 				if len(g.rows) > 1 && (g.child[0] == nil || g.child[1] == nil || g.child[0].child[0] != nil || g.child[1].child[0] != nil ||
 					g.child[0].maxWidth != 48 || g.child[1].minWidth != 624) {
@@ -490,7 +533,7 @@ func TestDanmakuMixedFixedWidths(t *testing.T) {
 				}
 			}
 		}
-		t.Logf("placed %d scrolling and %d fixed boxes, staggered=%t, %d fixed groups", len(cues)/2, len(cues)/2, staggered, len(d.placement.fixed))
+		t.Logf("placed %d scrolling and %d fixed boxes, staggered=%t, %d fixed groups", len(cues)/2, len(cues)/2, staggered, len(d.placement.fixed.roots))
 	}
 }
 
