@@ -14,12 +14,6 @@ def put(name,text):
 gpu="mygo/internal/gpu/d3d11/d3d11.go"
 src=(base/gpu).read_text(encoding='utf-8')
 src=src.replace("drawn, err := r.drawFrame(s)","MotionWarp=r.warp; DrawBegin=time.Now(); drawn,err:=r.drawFrame(s); DrawEnd=time.Now()")
-# T is an explicit stress control. At the point where the renderer
-# learns the cost of the last frame, switch between the two existing
-# queue policies every 320 ms of media time. Do not change the clock,
-# insert any sleeps, or force a queue mode in ordinary runs.
-assert src.count("r.cost.read(r.ctx)")==1
-src=src.replace("r.cost.read(r.ctx)", "r.cost.read(r.ctx);ProbePolicy=ProbeNext")
 tag="r.held = r.ctx1 != 0 && uint32(hr) != dxgiStatusOccluded"
 assert src.count(tag)==1
 src=src.replace("hr := presentCall(r.swapChain, sync, flags, params)","""if MotionCalling!=nil{MotionCalling()}
@@ -39,7 +33,6 @@ put(gpu,src.replace(tag,tag+'''
    observeSwap(r.swapChain)
  }
 ''')+'''
-var ProbePolicy,ProbeNext int
 var MotionWarp bool
 var DrawBegin,DrawEnd time.Time
 var PSync uint32
@@ -59,9 +52,6 @@ assert src.count(add)==1
 src=src.replace(add,add+"""
         MotionTimes=append(MotionTimes,[3]int64{q.origin, q.main.Nanoseconds(), int64(float64(t1-t0)/float64(clock.Frequency)*float64(time.Second))})
 """)
-tag="func (c *frameCost) fits() bool {"
-assert src.count(tag)==1
-src=src.replace(tag,tag+" if ProbePolicy!=0{return ProbePolicy==1};")
 put(lag,src+"\nvar MotionTimes [][3]int64\n")
 host="mygo/ui/window.go"
 src=(base/host).read_text(encoding="utf-8")
@@ -80,16 +70,10 @@ put("mygo/ui/motion_windows.go",'''
 package ui
 import (
   "time"
-  "os"
   "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
 )
 var DisplayDelay time.Duration
-var TrialPolicy = os.Getenv("SPEED_METHOD")
 func CompletedTimes()[][3]int64{return d3d11.MotionTimes}
-func ChooseQueue(ms int64){
- if ms>=1300{d3d11.ProbeNext=1+int((ms-1300)/320%2)}
-}
-func LastQueue()int{return d3d11.ProbePolicy}
 func SoftwareRenderer()bool{return d3d11.MotionWarp}
 func Timing(t time.Time)(int64,int64){return d3d11.DrawBegin.Sub(t).Nanoseconds(),d3d11.DrawEnd.Sub(t).Nanoseconds()}
 func StartReport(t time.Time){if d3d11.MotionEpoch.IsZero(){d3d11.MotionEpoch=t}}
@@ -112,24 +96,12 @@ func (h *Context) MotionRequest()(time.Duration,float32) {
  return at.Sub(c.now),rt.host.refreshRate()
 }
 ''')
-# Record how long an explicitly paced SurfaceFrame waited for the renderer.
-# Vary only the origin of the native player's next timer after such a wait.
+# Timestamp only. The native deadline and renderer policy are unchanged.
 rt="mygo/ui/runtime.go"
 src=(base/rt).read_text(encoding="utf-8")
 tag='if t := rt.frameAt; !t.IsZero() {'
 assert src.count(tag)==1
 put(rt,src.replace(tag,"DisplayDelay=0; "+tag+" DisplayDelay=rt.now().Sub(t);"))
-eng="mygo/ui/engine_video.go"
-src=(base/eng).read_text(encoding="utf-8")
-tag='c.After(time.Duration(float64(d) / p.rate))'
-assert src.count(tag)==1
-put(eng,src.replace(tag,"""interval:=time.Duration(float64(d)/p.rate)
- if DisplayDelay>0 && v.preparing==nil && v.ready && !v.paused && !v.held && v.state==media.Ready {
-     if TrialPolicy=="guard" && DisplayDelay>=d/2 {
-       interval=max(interval, DisplayDelay+min(interval,d/2))
-     }
- }
- c.After(interval)"""))
 video="mygo/ui/video/mf_windows.go"
 src=(base/video).read_text(encoding="utf-8")
 token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"

@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==1 and targets[0][1]=="87265aeb52691b419bd876bfdb56a9b4396b8f7f"
+assert len(targets)==3 and [t[1] for t in targets[:2]]==['v0.2.0','v0.2.3'] and len(targets[2][1])==40
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -69,12 +69,16 @@ def run(fps,rate,mode,variant,method):
             timed=[z for z in frames if z["Stage"]==1 and 1300e6<=z["Media"]<4500e6]
             stamps={t[0]:t[1:] for t in data["times"]or[]}
             matched=[z for z in timed if z["DrawBegin"]in stamps]
-            stats=stats_for(timed)
             rows=[]
+            media=[]
             for x,y in zip(timed,timed[1:]):
-                rows.append([round(v,4) for v in (x["OverlayMS"],x["DisplayDelay"]/1e6,x["NowLag"]/1e6,x["Requested"]/1e6,(x["Submit"]-x["Start"])/1e6,(y["Start"]-x["Start"])/1e6,(y["Submit"]-x["Submit"])/1e6,(y["Media"]-x["Media"])/1e6,y["OverlayMS"]-x["OverlayMS"],y["DisplayDelay"]/1e6,x["Interval"],x["Estimate"]/1e6,x["Period"]/1e6,y["Interval"],y["Estimate"]/1e6,x["Last"],y["Last"],x["ProbePolicy"],y["ProbePolicy"])])
-            assert set(a[-2] for a in rows)==({0,1,2} if mode=="T" and any(a[-2]==0 for a in rows) else {1,2} if mode=="T" else {0})
+                rows.append([round(v,4) for v in (x["OverlayMS"],x["DisplayDelay"]/1e6,x["NowLag"]/1e6,x["Requested"]/1e6,(x["Submit"]-x["Start"])/1e6,(y["Start"]-x["Start"])/1e6,(y["Submit"]-x["Submit"])/1e6,(y["Media"]-x["Media"])/1e6,y["OverlayMS"]-x["OverlayMS"],y["DisplayDelay"]/1e6,x["Interval"],x["Estimate"]/1e6,x["Period"]/1e6,y["Interval"],y["Estimate"]/1e6,x["Last"],y["Last"])])
+            for x in timed:
+                gpu=stamps.get(x["DrawBegin"])
+                media.append([round(v,4) for v in (x["Start"]/1e6,x["Media"]/1e6,x["OverlayMS"],x["PTS"]/1e6,x["Requested"]/1e6,x["MediaWork"]/1e6,x["Built"]/1e6,x["Submit"]/1e6,x["Last"],x["Glyph"],x["Glyphs"],x["Count"],gpu[1]/1e6 if gpu else -1)])
             print("waits",name,json.dumps(rows,separators=(",",":")),flush=True)
+            print("timeline",name,json.dumps(media,separators=(",",":")),flush=True)
+            stats=stats_for(timed)
             costs={"frames":len(matched)}
             for j,field in enumerate(("main","gpu")):
                 costs[field]=dist([stamps[z["DrawBegin"]][j]/1e6 for z in matched])
@@ -83,7 +87,7 @@ def run(fps,rate,mode,variant,method):
             costs["gap"]=dist([(y["Start"]-x["Submit"])/1e6 for x,y in zip(timed,timed[1:]) if x["Submit"]>=x["Start"]])
             costs["glyphs"]=dist([z["Glyphs"]for z in timed])
             costs["padded"]=[]
-            if mode in ("W","J","L","H","R","T"):
+            if mode in ("W","J","L","H","R"):
                 for a,b in zip(timed,timed[1:]):
                     if 2100<=a["OverlayMS"]<4400:
                         gpu=stamps.get(a["DrawBegin"])
@@ -112,24 +116,27 @@ def run(fps,rate,mode,variant,method):
         if not frames or r.returncode!=0:return False
         if variant=="seek":
             if not all(k in stages for k in ("1","2","3","4","5")):return False
-            return abs(stages["4"][4]-2)<0.15 and abs(stages["5"][4]-1)<0.15
+            return ref=="v0.2.0" or abs(stages["4"][4]-2)<0.15 and abs(stages["5"][4]-1)<0.15
         return stats["frames"]>2 and abs(stages["1"][4]-rate)<0.15
     except Exception as e:
         print("error",name,str(e),flush=True)
         return False
+def compare(fps,rate,mode,variant,reverse,offset=0):
+    global player,ref
+    for player,ref in (targets[offset:]+targets[:offset])[::(-1 if reverse else 1)]:
+        # ARM64 before the fix can freeze at an accepted speed change.
+        # Only the 1x control there is a stable release baseline.
+        if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
+        if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
 
-
-player,shared=targets[0]
-
-# T injects queue transitions. W, L and H retain the renderer's actual
-# cost decision. Each movie and overlay stays identical across each pair.
-policies=['base','guard']
-for cycle in range(6):
-    control=60 if cycle%2==0 else 30
-    conditions=[(60,1,'W'),(control,1,'L'),(control,1,'T'),(control,2,'L'),(control,2,'W'),(30,2,'T'),(60,2,'T'),(control,2,'H')]
-    for index,(fps,rate,mode) in enumerate(conditions):
-        for ref in policies[::(-1 if (cycle+index)%2 else 1)]:
-            if not run(fps,rate,mode,"watch"+str(cycle),ref):sys.exit(2)
-for fps in (30,"30a"):
-    for ref in policies:
-        if not run(fps,2,"L","seek",ref):sys.exit(2)
+# Synthetic 720p H.264 + 48 kHz AAC. Audio is muted in each app.
+# Alternate play order. Use the released players and swap only the library.
+for cycle in range(3):
+    for i,fps in enumerate(("30hd","60hd") if cycle!=1 else ("60hd","30hd")):
+        for j,mode in enumerate(("L","H")):
+            reverse=(cycle+j+i)%2==1
+            compare(fps,2,mode,"watch"+str(cycle),reverse,(cycle+j)%3)
+            if cycle<2:
+                compare(fps,1,mode,"watch"+str(cycle),not reverse,(cycle+j)%3)
+for fps in ("30hd","60hd"):
+    compare(fps,2,"L","seek",fps=="30hd")
