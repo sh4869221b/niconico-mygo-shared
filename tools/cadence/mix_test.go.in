@@ -1,0 +1,106 @@
+package danmaku
+
+import (
+	"fmt"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	"strings"
+	"testing"
+	"time"
+)
+
+type simrow struct {
+	Body string
+	At   int64
+	Cmd  []string
+}
+
+func trialRows(mode string) []Cue {
+	list := []simrow{{"ABC", 1000, []string{"#39c17f"}}, {"ABC", 5000, []string{"#39c17f"}}}
+	step, burst := 200, 0
+	switch mode {
+	case "M":
+		step, burst = 25, 50
+	case "P":
+		step, burst = 50, 0
+	case "H":
+		step, burst = 10, 250
+	case "X":
+		step, burst = 10, 1500
+	case "R":
+		step, burst = 10, 1500
+	case "J":
+		step, burst = 200, 160
+	case "Y", "Z":
+		step, burst = 200, 800
+	case "W":
+		step, burst = 200, 640
+	case "F":
+		step, burst = 10, 4200
+	}
+	for i := 0; i < 8000/step+burst; i++ {
+		at := int64(i * step)
+		if i >= 8000/step {
+			at = 3100
+		}
+		body := fmt.Sprintf("弾幕 %05d A", i)
+		var commands []string
+		if i%13 == 0 {
+			commands = []string{"ue", "big", "blue"}
+			body += "\n空へ"
+		}
+		if i%13 == 1 {
+			commands = []string{"shita", "small"}
+		}
+		if i%7 == 1 {
+			body = fmt.Sprintf("テスト %04d 歌詞　🎵", i)
+		}
+		if (mode == "Y" || mode == "Z") && i >= 8000/step {
+			at = 2100
+			commands = []string{"ue"}
+			body = strings.Repeat("草", 12)
+			if mode == "Y" {
+				body = strings.Repeat("あいうえお", 46)
+			}
+		}
+		if mode == "J" && i >= 8000/step {
+			at = 2100
+			commands = []string{[]string{"ue", "shita"}[i%2]}
+			body = strings.Repeat("花月雪星", 25)
+		}
+		if mode == "W" && i >= 8000/step {
+			at = 2100
+			commands = []string{[]string{"ue", "shita"}[i%2]}
+			body = fmt.Sprintf("左%d", i%8) + strings.Repeat("　", 78) + "右"
+		}
+		if mode == "F" && i >= 8000/step {
+			at = 2100
+			commands = []string{"ue"}
+			body = fmt.Sprintf("弾幕 %04d", i)
+		}
+		if mode == "R" && i >= 8000/step {
+			at = 2100
+			commands = []string{"ue"}
+			body = fmt.Sprintf("弾幕 %04d", i%5)
+		}
+		list = append(list, simrow{body, at, commands})
+	}
+	return Cues(list, func(r *simrow) (string, int64, []string) { return r.Body, r.At, r.Cmd })
+}
+
+func BenchmarkNativeMix(b *testing.B) {
+	for _, mode := range []string{"L", "M", "H", "X", "R", "F", "J", "W", "Y", "Z"} {
+		b.Run(mode, func(b *testing.B) {
+			cues := trialRows(mode)
+			var o Overlay
+			rec := ui.NewRecorder(func(c *ui.Context) { o.Draw(c, ui.Rect{W: 960, H: 540}, cues, 3200, nil) }, ui.RecorderOptions{Width: 960, Height: 540})
+			defer rec.Close()
+			rec.Frame(0)
+			var n int
+			b.ReportAllocs()
+			for i := 1; b.Loop(); i++ {
+				n = len(rec.Frame(time.Duration(i) * time.Second / 60).Glyphs)
+			}
+			b.ReportMetric(float64(n), "glyphs")
+		})
+	}
+}

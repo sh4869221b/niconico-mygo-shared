@@ -1,0 +1,100 @@
+package ui
+
+import (
+	"fmt"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/scene"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unsafe"
+)
+
+func TestReplayedGlyphs(t *testing.T) {
+	fmt.Println("painter-bytes", unsafe.Sizeof(LabelPainter{}))
+	for _, scale := range []float32{1, 1.25, 1.75} {
+		for _, dir := range []Direction{LeftToRight, RightToLeft} {
+			group := 0
+			var seen, visited int
+			bodies := []string{"A 01", "A 02", "חג שמח", "مرحبا بكم", "前" + strings.Repeat("　", 76) + "後", "A\nB", "短い言葉を表示する", strings.Repeat("iiii", 23), "A\u0301🔥", "기", strings.Repeat("W", 130), "WWWW WWWW", strings.Repeat("L", 300)}
+			rec := NewRecorder(func(c *Context) {
+				labels := c.TextLabels()
+				Box(c).Fill().Draw(func(p *Painter, r Rect) {
+					p.Fill(r, RGB(8, 9, 10), 0)
+					var previous []scene.Glyph
+					for variant := range 2 {
+						ReplayEnabled = variant == 1
+						savedOpaque, savedOpacity := p.opaque, p.opacity
+						saved := len(p.s.Glyphs)
+						lp := labels.Painter(p)
+						for seq := range 8 {
+							for i := range 90 {
+								n := (i/3 + group + 3*(seq/4)) % len(bodies)
+								fg := RGB(255, 250, 235)
+								if seq%3 == 1 && i%4 == 1 {
+									fg = RGB(1, 10, 2)
+								}
+								if seq%3 == 2 && i%5 == 2 {
+									fg = RGBA(190, 10, 50, .49)
+								}
+								opacity := []float32{1, .5, 1, 1}[seq%4]
+								p.opacity = opacity
+								text := bodies[n]
+								x := []float32{-6.25, 9.375, 2.5}[n%3]
+								y := float32((n*17+group*2)%133) + .625
+								at := Rect{X: x, Y: y, W: r.W - 16, H: 39}
+								if i%11 == 5 {
+									at.X += .25
+								}
+								if i%13 == 9 {
+									at.Y += 1
+								}
+								outline := NewTextStroke(1, RGB(2, 3, 1))
+								if seq%2 == 0 && i%7 == 1 {
+									outline = NewTextStroke(2, RGB(4, 5, 6))
+								}
+								draw := func() { lp.Draw(nil, at, text, Font{Family: "Arial", Size: 12}, fg, outline, i%8 != 3) }
+								switch {
+								case seq%2 == 0 && i%17 == 1:
+									p.Clip(Rect{X: 22, Y: 8, W: 175, H: 125}, 0, draw)
+								case seq%4 == 1 && i%21 == 0:
+									p.Fill(Rect{X: 20, Y: 13, W: 18, H: 9}, fg, 0)
+									draw()
+								case seq%2 == 0 && i%29 == 7:
+									p.Transform(Translation(1, .5), 0, 0, draw)
+								default:
+									draw()
+								}
+							}
+						}
+						p.opaque, p.opacity = savedOpaque, savedOpacity
+						items := p.s.Glyphs[saved:]
+						if variant == 0 {
+							previous = slices.Clone(items)
+						} else {
+							if !slices.Equal(previous, items) {
+								for i := range min(len(previous), len(items)) {
+									if previous[i] != items[i] {
+										t.Fatalf("different %d/%d %d:%+v vs %+v", len(previous), len(items), i, previous[i], items[i])
+									}
+								}
+								t.Fatalf("length %d vs %d", len(previous), len(items))
+							}
+							seen += len(items)
+							visited++
+						}
+					}
+				})
+			}, RecorderOptions{Width: 884, Height: 210, Scale: scale, Direction: dir})
+			hit0 := ReplayCount
+			for group = 0; group < 6; group++ {
+				rec.Frame(time.Duration(group) * time.Second / 60)
+			}
+			rec.Close()
+			fmt.Println("equality", scale, dir, visited, seen, ReplayCount-hit0)
+			if ReplayCount == hit0 || seen == 0 || visited < 6 {
+				t.Fatal("no comparable frames")
+			}
+		}
+	}
+}
