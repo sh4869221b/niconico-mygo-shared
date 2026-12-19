@@ -42,6 +42,16 @@ def version(v):
   d=d.replace('case OpGlyphs:\n\t\t\t// The glyphs','case OpGlyphs:\n reshaped = op.Transform.Set && !op.Transform.moves()\n\t\t\t// The glyphs')
   d=d.replace('if corners || op.Kind != OpPopClip && Reshaped(s, op) {','if corners || reshaped || op.Kind != OpGlyphs && op.Kind != OpPopClip && Reshaped(s, op) {')
   g=g.replace('transformed := scene.Reshaped(s, op)','transformed := len(b.pushes)>0 && !b.encloses[b.pushes[len(b.pushes)-1]] && scene.Reshaped(s, op)')
+ if 'f' in v:
+  assert 'p'in v
+  d=d.replace('corners := false','corners := false; reshaped := false')
+  d=d.replace('m := op.Transform.Mul(g.Transform)','reshaped = reshaped || !g.Transform.moves()\n m := op.Transform.Mul(g.Transform)')
+  d=d.replace('case OpGlyphs:\n\t\t\t// The glyphs','case OpGlyphs:\n reshaped = op.Transform.Set && !op.Transform.moves()\n\t\t\t// The glyphs')
+  d=d.replace('if corners || op.Kind != OpPopClip && Reshaped(s, op) {','if op.Kind != OpGlyphs && op.Kind != OpPopClip && !corners {reshaped=Reshaped(s,op)};if corners || reshaped {')
+  assert 'reshaped = op.Transform.Set' in d and d.count('reshaped = reshaped ||')==1
+ if 'l'in v:
+  g=g.replace('var lastKind float32','var lastKind float32\nvar prevColor scene.Color;var value [4]float32')
+  g=g.replace('in.Color = straight(g.Color)','if g.Color !=prevColor {prevColor=g.Color;value=straight(g.Color)};in.Color=value',1)
  if 'r'in v:
   for axis in 'XY':
    g=g.replace('float32(math.Round(float64(g.'+axis+')))','roundGlyph(g.'+axis+')',1)

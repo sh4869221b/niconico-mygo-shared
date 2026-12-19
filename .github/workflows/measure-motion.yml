@@ -26,7 +26,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Measure damage tracking and instance generation in independent binaries
+      - name: Isolate single-pass transform checks and exact byte conversion
         shell: pwsh
         env:
           GOMAXPROCS: "2"
@@ -35,8 +35,8 @@ jobs:
           $harness = Join-Path $PWD 'tools/cadence'
           $dir = Join-Path $env:RUNNER_TEMP 'timings'
           $src = Join-Path $env:RUNNER_TEMP 'reference'
-          git worktree add --detach $src dff6590101e7bde106c9c377bd02ea3336fec659
+          git worktree add --detach $src a37dc7f816922b75a9bd8e600d879bfa19dc5f92
           if ($LASTEXITCODE) {throw 'Missing shared commit'}
-          python "$harness/builder-motion.py" $src $dir '0,p,pm,r,c,a,s,prc' 16
+          python "$harness/builder-motion.py" $src $dir '0,p,pf,pfc,pfl,pfrc' 24
           if ($LASTEXITCODE) {throw 'Comparison failed'}
           if ((git -C $src status --porcelain)) {throw 'Unexpected working copy change'}
