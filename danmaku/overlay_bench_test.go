@@ -12,18 +12,23 @@ import (
 // Record the first frame of a long caption burst. Report both the
 // emitted glyphs and the scene capacity retained after painting.
 func BenchmarkFixedBurst(b *testing.B) {
-	for _, kind := range []string{"Repeated", "Unique", "Multiline"} {
-		b.Run(kind, func(b *testing.B) {
-			rows := make([]timedComment, 800)
-			if kind == "Multiline" {
-				rows = rows[:256]
-			}
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{
+		{"Repeated", 800}, {"Unique", 800}, {"Multiline", 256},
+		{"Small", 32}, {"SmallMultiline", 32}, {"Spaced", 15000},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			rows := make([]timedComment, tc.count)
 			for i := range rows {
 				body := strings.Repeat("あいうえお", 46)
-				switch kind {
+				switch tc.name {
+				case "Spaced":
+					body = "左" + strings.Repeat("　", 78) + "右"
 				case "Unique":
 					body = strings.Repeat("長いコメント", 39) + fmt.Sprintf("%04d", i)
-				case "Multiline":
+				case "Multiline", "SmallMultiline":
 					body = strings.Repeat(fmt.Sprintf("歌詞パート %04d　空を越えて\n", i), 5) + "　続く"
 				}
 				rows[i] = timedComment{Body: body, Commands: []string{[]string{"ue", "shita"}[i%2]}}

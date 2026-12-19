@@ -9,20 +9,29 @@ import (
 )
 
 func TestFixedBurstGlyphHint(t *testing.T) {
-	const count = 64
 	for _, tc := range []struct {
 		name, body string
 		position   Position
 		width      float32
+		count      int
 		want       int
 	}{
-		{"fitted", strings.Repeat("あ", 96), Top, 640, 96},
-		{"clipped", strings.Repeat("あ", 96), Bottom, 1280, 52},
-		{"multiline", strings.Repeat("い", 30) + "\n" + strings.Repeat("う", 26), Bottom, 480, 56},
-		{"spaced", "左" + strings.Repeat("　", 96) + "右", Top, 640, 24},
-		{"moving", strings.Repeat("あ", 96), Scroll, 640, 24},
+		{"fitted", strings.Repeat("あ", 96), Top, 640, 64, 96},
+		{"clipped", strings.Repeat("あ", 96), Bottom, 1280, 64, 52},
+		{"multiline", strings.Repeat("い", 30) + "\n" + strings.Repeat("う", 26), Bottom, 480, 64, 56},
+		{"spaced", "左" + strings.Repeat("　", 96) + "右", Top, 640, 64, 2},
+		{"moving", strings.Repeat("あ", 96), Scroll, 640, 64, 24},
+		{"short", "字幕", Top, 640, 64, 2},
+		{"small-fitted", strings.Repeat("あ", 96), Top, 640, 8, 96},
+		{"small-clipped", strings.Repeat("あ", 96), Bottom, 1280, 8, 52},
+		{"small-spaced", "左" + strings.Repeat("　", 96) + "右", Top, 640, 32, 0},
+		{"small-moving", strings.Repeat("あ", 96), Scroll, 640, 32, 0},
+		{"single", strings.Repeat("あ", 240), Top, 640, 1, 0},
+		{"below-threshold", strings.Repeat("あ", 31), Top, 640, 8, 0},
+		{"at-threshold", strings.Repeat("あ", 32), Top, 640, 8, 32},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			count := tc.count
 			cues := make([]Cue, count)
 			for i := range cues {
 				cues[i] = Cue{Row: uint16(i), Body: tc.body, End: FixedLifetime, Style: Style{Position: tc.position, Size: 26}}
@@ -41,7 +50,11 @@ func TestFixedBurstGlyphHint(t *testing.T) {
 			defer rec.Close()
 			rec.Frame(0)
 			want := 2 * count * tc.want
-			if len(d.Active) != count || d.glyphEstimate < want || d.glyphEstimate > want+128 {
+			maxHint := want
+			if want != 0 {
+				maxHint += 128
+			}
+			if len(d.Active) != count || d.glyphEstimate < want || d.glyphEstimate > maxHint {
 				t.Fatalf("active %d, glyph hint %d, want %d plus at most one scratch buffer", len(d.Active), d.glyphEstimate, want)
 			}
 			rec.Frame(time.Second)
@@ -49,6 +62,30 @@ func TestFixedBurstGlyphHint(t *testing.T) {
 				t.Fatal("paused frame reserved another burst")
 			}
 		})
+	}
+}
+
+func TestOppositeCaptionAdjustmentsKeepScratch(t *testing.T) {
+	// Each pair still needs 48 runes in total. Its last label can
+	// temporarily use 64 slots before the painter drops spaces.
+	rows := make([]timedComment, 64)
+	bodies := []string{strings.Repeat("い", 46), "左" + strings.Repeat("　", 62) + "右"}
+	for i := range rows {
+		rows[i] = timedComment{Body: bodies[i%2], Commands: []string{"ue"}}
+	}
+	cues := makeDanmakuCues(rows)
+	start := &StartMetrics{Entries: make(map[MeasureKey]Metrics)}
+	for _, cue := range cues[:2] {
+		start.Entries[cue.MeasureKey()] = Metrics{Width: 640, Height: 20, FontSize: 16, FitWidth: 640}
+	}
+	var d Overlay
+	rec := ui.NewRecorder(func(c *ui.Context) {
+		d.Draw(c, ui.Rect{W: 640, H: 360}, cues, 0, start)
+	}, ui.RecorderOptions{Width: 640, Height: 360})
+	defer rec.Close()
+	rec.Frame(0)
+	if want := 2 * (32*48 + 64); d.glyphEstimate != want {
+		t.Fatalf("got glyph hint %d, want %d", d.glyphEstimate, want)
 	}
 }
 
