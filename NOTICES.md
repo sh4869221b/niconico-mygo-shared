@@ -27,6 +27,8 @@
 
 続いて [バッファリング状態の修正](tools/windows-buffering.patch) を同じ `ui/video/mf_windows.go` に適用します。映像が再び進んでも再バッファ中の表示が残る場合に対応します。共有版の回帰テスト `ui/video/mf_buffering_windows_test.go` を 1 ファイル追加し、合計 775 ファイルです。
 
+[ラベル描画の修正](tools/label-scratch.patch) は `internal/text/label.go` と `internal/text/label_test.go` に適用します。空白など、塗りと縁取りのどちらにも画素がない文字が描画用の作業領域を消費しないようにします。
+
 ## ビルドに関連する通知
 
 [third_party/](third_party/) の本文は Niconeon v0.1.13 の同名ファイルです。アプリの配布時は使用したツールチェーンとモジュールのバージョンに合わせて同梱してください。

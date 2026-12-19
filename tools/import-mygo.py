@@ -12,12 +12,13 @@ TREE = "af9b08c80cb5e5f33319166aaf3b56739bba7386"
 SKIP = {".bun-version", ".gitattributes", ".gitignore", "AGENTS.md", "README.md",
         "bun.lock", "go.mod", "mise.toml", "package.json", "tsconfig.json"}
 ROOT = Path(__file__).resolve().parents[1] / "mygo"
-PATCHES = ("windows-rate.patch", "windows-buffering.patch")
-PATCH_FILES = ("ui/video/mf_windows.go", "ui/video/mf_rate_windows_test.go")
+PATCHES = ("windows-rate.patch", "windows-buffering.patch", "label-scratch.patch")
+PATCH_FILES = ("ui/video/mf_windows.go", "ui/video/mf_rate_windows_test.go",
+               "internal/text/label.go", "internal/text/label_test.go")
 ADDED_TEST = "ui/video/mf_buffering_windows_test.go"
 
 
-def apply_windows_patches(files):
+def apply_patches(files):
     # Apply only to copies from the pinned tree, never to the checkout.
     # Each patch is a git diff -U0 against the preceding step.
     with tempfile.TemporaryDirectory() as tmp:
@@ -62,7 +63,7 @@ def main():
             if path.suffix == ".go":
                 content = content.replace(b"github.com/egoist/mygo", b"github.com/sh4869221b/niconico-mygo-shared/mygo")
             files[entry.name] = content
-    apply_windows_patches(files)
+    apply_patches(files)
     if args.create:
         ROOT.mkdir()
     expected = set()

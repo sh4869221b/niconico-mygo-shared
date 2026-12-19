@@ -64,6 +64,57 @@ func TestCachedLabelUsesSamePlacementAndClip(t *testing.T) {
 	}
 }
 
+func TestCachedLabelSkipsOnlyEmptyImages(t *testing.T) {
+	s := New()
+	defer s.CloseEngine()
+	s.engine()
+	s.frame = 5
+	f := &Font{Size: 12}
+	s.places[placeKey{f, 256, false}] = placement{n: 1}
+	image := func(id uint32, stroke uint16, ok bool) {
+		key := glyphKey{font: f, id: id, scale: 256, stroke: stroke}
+		s.glyphs[key] = &atlasEntry{GlyphImage: GlyphImage{OK: ok}}
+	}
+	// Fill without an outline, a long empty run, then a clipped
+	// outline whose fill is outside the clip and has not been cached.
+	image(1, 0, true)
+	image(1, 32, false)
+	image(2, 0, false)
+	image(2, 32, false)
+	image(3, 32, true)
+	line := Line{Glyphs: []Glyph{{Font: f, ID: 1}}}
+	for i := range 80 {
+		line.Glyphs = append(line.Glyphs, Glyph{Font: f, ID: 2, X: float32(i + 1)})
+	}
+	line.Glyphs = append(line.Glyphs, Glyph{Font: f, ID: 3, X: 82})
+	var dst [2]LabelGlyph
+	lookup := func() []LabelGlyph {
+		got, _ := s.CachedLabel(dst[:], &line, scene.Rect{}, scene.Rect{W: 81, H: 16}, 1, 2, 0, false)
+		return got
+	}
+	got := lookup()
+	if len(got) != 2 || got[0].Index != 0 || got[0].Stroke.OK || !got[0].Fill.OK ||
+		got[1].Index != 81 || !got[1].Stroke.OK || got[1].Fill.OK || got[1].Pen != 82 {
+		t.Fatalf("visible passes or positions changed: %+v", got)
+	}
+	for key, entry := range s.glyphs {
+		if entry.used != s.frame {
+			t.Fatalf("unused cache entry %+v", key)
+		}
+	}
+	// Missing images still need the normal painter. A third visible
+	// glyph must still exhaust the scratch space.
+	line.Glyphs[20].ID = 4
+	image(4, 32, false)
+	if lookup() != nil {
+		t.Fatal("a missing fill was treated as empty")
+	}
+	image(4, 0, true)
+	if lookup() != nil {
+		t.Fatal("an extra visible fill fit in a full buffer")
+	}
+}
+
 func TestCenteredLabelFromExtent(t *testing.T) {
 	s := New()
 	defer s.CloseEngine()
