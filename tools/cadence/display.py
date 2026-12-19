@@ -12,6 +12,8 @@ def measure(key,raw,points):
         print("monitor-no-data",key)
         return
     records=[{k.lower().strip():v for k,v in row.items()} for row in raw]
+    for r in records:
+        if "timeinqpc" in r:r["qpctime"]=r["timeinqpc"]
     if not any(val(r.get("qpctime"))>0 for r in records):
         print("monitor-missing-clock",key,list(records[0].keys()),flush=True)
         return
@@ -41,26 +43,28 @@ def measure(key,raw,points):
 def run(fps,mode,rate):
     key=tag+"-"+str(fps)+"-"+mode+"-"+str(rate)
     file=p.parent.parent/(key+'.csv')
-    app=subprocess.Popen([target,str(p/(str(fps)+'.mp4')),str(rate),mode],env={**os.environ,'CADENCE_BARRIER':'1'},stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-    mon=subprocess.Popen([tool,'--process_id',str(app.pid),'--v1_metrics','--qpc_time','--output_file',str(file),'--session_name','SharedOverlay'+str(app.pid),'--no_track_input','--no_console_stats','--timed','15','--terminate_after_timed','--terminate_on_proc_exit'],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-    try:
-        mon.wait(timeout=1.0)
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        out,err=app.communicate(b'1',timeout=23)
-    except subprocess.TimeoutExpired:
-        app.kill()
-        out,err=app.communicate()
-    try:
-        result,errors=mon.communicate(timeout=17)
-    except subprocess.TimeoutExpired:
-        mon.kill()
-        result,errors=mon.communicate()
+    exe=Path(target)
+    with file.open("wb") as csvout:
+        mon=subprocess.Popen([tool,"--process_name",exe.name,"--v1_metrics","--qpc_time","--output_stdout","--session_name","SharedOverlay"+str(os.getpid()),"--no_track_input","--no_console_stats","--timed","10","--terminate_after_timed","--terminate_on_proc_exit"],stdout=csvout,stderr=subprocess.PIPE)
+        try:mon.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:pass
+        app=subprocess.Popen([target,str(p/(str(fps)+'.mp4')),str(rate),mode,"later"],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        try:out,err=app.communicate(timeout=19)
+        except subprocess.TimeoutExpired:
+            app.kill()
+            out,err=app.communicate()
+        try:_,errors=mon.communicate(timeout=12)
+        except subprocess.TimeoutExpired:
+            mon.kill()
+            _,errors=mon.communicate()
     if errors or err or mon.returncode:
-        print("probe-status",key,app.returncode,mon.returncode,(errors+err+result)[-760:].decode('utf-8',errors='replace'),flush=True)
-    raw=list(csv.DictReader(file.open(encoding='utf-8-sig'))) if file.exists() else []
+        print("probe-status",key,app.returncode,mon.returncode,(errors+err)[-500:].decode('utf-8',errors='replace'),flush=True)
+    lines=file.read_text(encoding="utf-8-sig",errors="replace").splitlines()
+    skip=next((i for i,t in enumerate(lines) if "ProcessID" in t),0)
+    raw=[x for x in csv.DictReader(lines[skip:]) if x.get('ProcessID')==str(app.pid)]
+    print("capture",key,"exit",mon.returncode,"lines",len(lines),"rows",len(raw),"header",lines[skip][:650] if lines else "none",flush=True)
     points=json.loads(out) if out else []
+    points=[row for row in points if row["Media"]>=1300000000 and row["Rate"]==rate]
     print("result",key,json.dumps(stats_for(points),separators=(',',':')),flush=True)
     measure(key,raw,points)
     return bool(raw)
