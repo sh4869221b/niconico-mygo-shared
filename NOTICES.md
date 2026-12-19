@@ -33,6 +33,8 @@
 
 [重なったラベルの描画の修正](tools/repeated-label.patch) は `ui/text_label.go`、`ui/text_label_test.go` に適用します。同一の描画命令内で位置や色などが一致する場合に限り、中央揃えの文字列の字形をコピーします。個々の塗りと縁取りは元の順序で重ねます。
 
+[GPU 描画用の配列の確保方法の変更](tools/instance-capacity.patch) は `internal/gpu/gpu.go` と `internal/gpu/glyph_test.go` に適用します。字形が少しずつ増えるときに限り、配列の拡張時に直前の容量の 4 分の 1 と 2,048 要素の小さいほうを上限に余裕を持たせます。初回の見積もりと描画順は変わりません。
+
 ## ビルドに関連する通知
 
 [third_party/](third_party/) の本文は Niconeon v0.1.13 の同名ファイルです。アプリの配布時は使用したツールチェーンとモジュールのバージョンに合わせて同梱してください。

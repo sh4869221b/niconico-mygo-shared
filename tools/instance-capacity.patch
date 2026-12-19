@@ -1,0 +1,94 @@
+diff --git a/mygo/internal/gpu/glyph_test.go b/mygo/internal/gpu/glyph_test.go
+index 8d08959..ecf4345 100644
+--- a/mygo/internal/gpu/glyph_test.go
++++ b/mygo/internal/gpu/glyph_test.go
+@@ -127,0 +128,72 @@ func benchmarkClippedGlyphs(b *testing.B, cold bool) {
++
++// A single glyph run can grow for many frames while the number of
++// operations (a background and the run) stays constant.
++func growingGlyphScene(n int) scene.Scene {
++	s := scene.Scene{Width: 1280, Height: 720, MaskAtlas: scene.NewAtlas(1, 128, 128),
++		Ops: []scene.Op{
++			{Kind: scene.OpFill, Rect: scene.Rect{W: 1280, H: 720}, Color: scene.Color{A: 255}},
++			{Kind: scene.OpGlyphs},
++		},
++		Glyphs: make([]scene.Glyph, n)}
++	for i := range s.Glyphs {
++		s.Glyphs[i] = scene.Glyph{X: float32(i % 1120), Y: float32(i * 31 % 640), UW: 16, VH: 32,
++			Color: scene.Color{R: uint8(i), A: 255}}
++	}
++	return s
++}
++
++func TestGrowingGlyphRun(t *testing.T) {
++	s := growingGlyphScene(5120)
++	got, want := Builder{Classes: true}, Builder{Classes: true, NoCull: true}
++	growths := 0
++	for n := 1024; n <= len(s.Glyphs); n += 64 {
++		s.Ops[1].End = int32(n)
++		before := cap(got.Instances)
++		got.Build(&s, nil)
++		want.Build(&s, nil)
++		if !slices.Equal(got.Instances, want.Instances) || !reflect.DeepEqual(got.Batches, want.Batches) {
++			t.Fatalf("changed instances or batches at %d glyphs", n)
++		}
++		if cap(got.Instances) != before {
++			growths++
++			if cap(got.Instances) > n+n/4 || before == 0 && cap(got.Instances) > n+len(s.Ops) {
++				t.Fatalf("reserved %d instances for %d glyphs", cap(got.Instances), n)
++			}
++		}
++	}
++	if growths > 10 {
++		t.Fatalf("grew the buffer %d times in 65 frames", growths)
++	}
++}
++
++func TestGrowingGlyphRunAfterJump(t *testing.T) {
++	s := growingGlyphScene(16384 + 64)
++	var b Builder
++	for _, n := range []int{1024, 16384, len(s.Glyphs)} {
++		s.Ops[1].End = int32(n)
++		previous := cap(b.Instances)
++		b.Build(&s, nil)
++		if got := cap(b.Instances); got > max(n+len(s.Ops), previous+2048) {
++			t.Fatalf("grew from %d to %d instances for %d glyphs", previous, got, n)
++		}
++	}
++}
++
++func BenchmarkGrowingGlyphRun(b *testing.B) {
++	s := growingGlyphScene(5120)
++	growths := 0
++	b.ReportAllocs()
++	for b.Loop() {
++		builder := Builder{Classes: true}
++		growths = 0
++		for n := 1024; n <= len(s.Glyphs); n += 64 {
++			s.Ops[1].End = int32(n)
++			before := cap(builder.Instances)
++			builder.Build(&s, nil)
++			if cap(builder.Instances) != before {
++				growths++
++			}
++		}
++	}
++	b.ReportMetric(float64(growths), "growths/op")
++}
+diff --git a/mygo/internal/gpu/gpu.go b/mygo/internal/gpu/gpu.go
+index 9cc2337..20a3ee5 100644
+--- a/mygo/internal/gpu/gpu.go
++++ b/mygo/internal/gpu/gpu.go
+@@ -56 +56 @@ func GoBytes(name string, b []byte) string {
+-// it: thirteen float4s.
++// it: fourteen float4s.
+@@ -492 +492,8 @@ func (b *Builder) Build(s *scene.Scene, image func(*scene.Image) uintptr) *scene
+-		b.Instances = make([]Instance, 0, n+min(n/4, len(s.Ops)))
++		want := n + min(n/4, len(s.Ops))
++		// A single run can gain glyphs every frame as labels enter the
++		// clip. On small increases, leave room for the following frames.
++		// Keep the first allocation and large jumps at the estimate.
++		// Cap the extra allowance at 2048 instances (448 KiB).
++		old := cap(b.Instances)
++		want = max(want, old+min(old/4, 2048))
++		b.Instances = make([]Instance, 0, want)
