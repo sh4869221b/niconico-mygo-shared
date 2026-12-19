@@ -139,8 +139,8 @@ def compare(fps,rate,mode,variant,reverse,offset=0):
         if not run(fps,rate,mode,variant,"standard"):errors.append((ref,fps,rate,mode,variant))
 
 
+
 errors=[]
-for cycle in range(6):
- for i,(fps,rate,kind,method) in enumerate([("60hd",2,"A","watch"),("60hd",2,"B","watch"),("30hd",2,"B","watch"),("60hd",2,"E","watch"),("60hd",2,"C","watch"),("60hd",1,"B","watch"),("60hd",2,"B","quiet")]):
-  compare(fps,rate,kind,method+str(cycle),(cycle//3+i)%2==1,(cycle+i)%3)
+for cycle in range(18):
+ compare("60hd",2,"B","watch"+str(cycle),(cycle//3)%2==1,cycle%3)
 if errors:print("diagnosis errors",json.dumps(errors),flush=True);sys.exit(2)

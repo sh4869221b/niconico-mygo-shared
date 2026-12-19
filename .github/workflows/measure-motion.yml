@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        player: [n]
+        player: [d, n]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
@@ -27,7 +27,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Check the playback clock during a heavy burst on Niconeon across three revisions
+      - name: Repeat the high-density caption interval check with all six orders balanced
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -56,6 +56,8 @@ jobs:
               if ($LASTEXITCODE) {throw 'Label instrumentation failed'}
               python "$harness/pressure-player.py" $src $dir
               if ($LASTEXITCODE) {throw 'Pressure instrumentation failed'}
+              python "$harness/caption-player.py" $dir
+              if ($LASTEXITCODE) {throw 'Cannot inject fixed caption fixtures'}
               Push-Location $local
               $modfile = Join-Path $dir player.mod
               Copy-Item go.mod $modfile
@@ -70,6 +72,6 @@ jobs:
               Pop-Location
               $players += @("$dir/releasePlayerProbe.exe",$entry)
             }
-            python "$harness/run-player.py" $app $env:RUNNER_ARCH @players
+            python "$harness/run-captions.py" $app $env:RUNNER_ARCH @players
             if ($LASTEXITCODE) {throw 'Playback probe failed'}
           }
