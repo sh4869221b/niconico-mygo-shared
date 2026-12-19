@@ -1,0 +1,48 @@
+package ui
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/text"
+)
+
+func TestLongLabelPainter(t *testing.T) {
+	for _, n := range []int{15, 64, 65, 128, 255, 256} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			content := strings.Repeat("W", n)
+			font := Font{Family: "Arial", Size: 12}
+			fill, stroke := RGB(20, 45, 250), NewTextStroke(1, RGB(4, 2, 0))
+			cached, hit := false, false
+			rec := NewRecorder(func(c *Context) {
+				labels := c.TextLabels()
+				Box(c).Fill().Draw(func(p *Painter, r Rect) {
+					l := p.rt.text.Layout(text.Params{Text: content, Style: font.style(), KeepSpaces: true})
+					group := labels.Painter(p)
+					if cached {
+						hit = group.paintCachedLabel(l, r, fill, stroke)
+					}
+					if !hit {
+						p.textForeground(l, r.X, r.Y, fill, textStyle{size: font.Size, strokeWidth: stroke.width, strokeColor: stroke.color}, nil)
+					}
+				})
+			}, RecorderOptions{Width: 6000, Height: 40})
+			defer rec.Close()
+			want := slices.Clone(rec.Frame(0).Glyphs)
+			if len(want) == 0 {
+				t.Skip("no system font")
+			}
+			cached = true
+			got := rec.Frame(time.Second / 60)
+			if hit != (n <= 255) {
+				t.Fatalf("cached %t at %d glyphs, scene %d", hit, n, len(got.Glyphs))
+			}
+			if !slices.Equal(got.Glyphs, want) {
+				t.Fatal("glyph order or placement changed")
+			}
+		})
+	}
+}
