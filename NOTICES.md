@@ -62,3 +62,5 @@
 [サブピクセル文字の部分再描画](tools/subpixel-damage.patch) は `internal/scene/damage.go` に適用し、`internal/raster/damage_test.go` を追加します。文字の再描画が必要かどうかを、その文字が参照する画像の更新範囲で判定します。
 
 [文字の再描画範囲を調べる処理の変更](tools/glyph-damage.patch) は `internal/scene/damage.go` と `internal/scene/transform.go` に適用し、`internal/scene/damage_test.go` を追加します。字形の境界と変形の有無を一度の走査で確認します。
+
+[固定字幕を含む描画内容の比較の変更](tools/stable-glyphs.patch) は `internal/scene/damage.go` と `internal/scene/damage_test.go` に適用します。描画命令の数が同じときは各命令を一度だけ比較し、変化のない字形のコピーと画像の更新範囲の計算を減らします。
