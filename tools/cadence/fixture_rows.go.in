@@ -1,0 +1,69 @@
+package danmaku
+
+import (
+	"fmt"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	"strings"
+	"testing"
+	"time"
+)
+
+func BenchmarkDriftScenes(b *testing.B) {
+	for _, mode := range []string{"Flow", "Burst", "Padded", "Fitted", "Multi", "Plain", "Staggered"} {
+		b.Run(mode, func(b *testing.B) {
+			n := 640
+			if mode == "Flow" {
+				n = 1400
+			}
+			if mode == "Burst" {
+				n = 1500
+			}
+			rows := make([]timedComment, n)
+			for i := range rows {
+				body := fmt.Sprintf("弾幕　%04d A", i)
+				commands := []string(nil)
+				at := int64(1000)
+				if mode == "Flow" {
+					at += int64(i * 10)
+				}
+				if mode != "Flow" || i%13 <= 1 {
+					commands = []string{[]string{"ue", "shita"}[i%2]}
+				}
+				switch mode {
+				case "Burst":
+					body = fmt.Sprintf("歌 %03d", i%5)
+				case "Padded":
+					body = fmt.Sprintf("左%d", i%8) + strings.Repeat("　", 78) + "右"
+				case "Fitted":
+					body = "Song" + strings.Repeat(" ", 30) + "♪" + strings.Repeat(" ", 30) + "End"
+				case "Multi":
+					body = "開始" + strings.Repeat(" ", 34) + "↕\n終点" + strings.Repeat("　", 32) + "→"
+				case "Plain":
+					body = "Caption012345"
+				case "Staggered":
+					body = "123" + strings.Repeat("†", 63) + " xyz"
+				}
+				rows[i] = timedComment{Body: body, VposMs: at, Commands: commands}
+			}
+			cues := makeDanmakuCues(rows)
+			var d Overlay
+			var ms int64 = 1700
+			rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, ui.Rect{W: 960, H: 540}, cues, ms, nil) }, ui.RecorderOptions{Width: 960, Height: 540})
+			defer rec.Close()
+			f := rec.Frame(0)
+			if len(f.Glyphs) < 5 {
+				b.Fatal("too few glyphs")
+			}
+			count := 0
+			b.ReportAllocs()
+			for i := 0; b.Loop(); i++ {
+				if mode == "Flow" {
+					ms = 1700 + int64(i%300)*2000/60
+				}
+				frame := rec.Frame(time.Duration(i+1) * time.Second / 60)
+				count += len(frame.Glyphs)
+			}
+			b.ReportMetric(float64(count)/float64(b.N), "glyphs")
+		})
+	}
+}

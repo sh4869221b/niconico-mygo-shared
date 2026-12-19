@@ -1,0 +1,68 @@
+package ui
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/raster"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestClippedSpaces(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.75} {
+		for _, dir := range []Direction{LeftToRight, RightToLeft} {
+			for _, opaque := range []bool{true, false} {
+				variant, frame := 0, 0
+				inputs := []string{
+					"A" + strings.Repeat(" ", 80) + "B", "前" + strings.Repeat("　", 64) + "後",
+					strings.Repeat("a", 64) + "    b", strings.Repeat("A", 63) + strings.Repeat(" ", 32) + "l",
+					"a" + strings.Repeat(" ", 36) + "b\n" + "C" + strings.Repeat(" ", 34) + "#",
+					"こんにちは" + strings.Repeat(" ", 23) + "א ב ג" + strings.Repeat(" ", 50) + "D",
+					"P" + strings.Repeat("\u00a0", 74) + "q", strings.Repeat("\u200b", 75) + "🔥",
+					"صفحة العنوان" + strings.Repeat(" ", 91) + "♪", "\tA" + strings.Repeat(" ", 65) + "\n  ",
+					strings.Repeat(" ", 99), "a\u0301" + strings.Repeat(" ", 32) + "q" + strings.Repeat("　", 34) + "W",
+				}
+				rec := NewRecorder(func(c *Context) {
+					labels := c.TextLabels()
+					Box(c).Fill().Draw(func(p *Painter, r Rect) {
+						if opaque {
+							p.Fill(r, RGB(30, 50, 70), 0)
+						}
+						p.Clip(Rect{X: 5, Y: 3, W: r.W - 9, H: r.H - 7}, 0, func() {
+							group := labels.Painter(p)
+							for i := range 6 {
+								body := inputs[(i+variant)%len(inputs)]
+								pos := []float32{.2, -29, 24.7, r.W - 18.2, -r.W / 7, 0}[i]
+								if frame > 1 {
+									pos += float32(frame-1) * .35
+								}
+								group.Draw(nil, Rect{X: pos, Y: float32(20 * i), W: r.W - 8, H: 38}, body,
+									Font{Family: "Arial", Size: float32(11 + i%3)}, RGB(uint8(i*28), 220, uint8(235-i*30)), NewTextStroke(float32(1+i%2), RGB(2, 3, 1)), (i+variant)%2 == 0)
+							}
+						})
+					})
+				}, RecorderOptions{Width: 880, Height: 234, Scale: scale, Direction: dir})
+				img := raster.NewImage(rec.Size())
+				for variant = range len(inputs) {
+					for frame = range 6 {
+						s := rec.Frame(time.Duration(variant*6+frame) * time.Second / 60)
+						raster.Render(img, s)
+						h := sha256.New()
+						glyphs := slices.Clone(s.Glyphs)
+						for i := range glyphs {
+							glyphs[i].U, glyphs[i].V = 0, 0
+						}
+						if err := binary.Write(h, binary.LittleEndian, glyphs); err != nil {
+							t.Fatal(err)
+						}
+						fmt.Printf("view %g %d %v %d %d %d %x %x\n", scale, dir, opaque, variant, frame, len(s.Glyphs), h.Sum(nil), sha256.Sum256(img.RGBA()))
+					}
+				}
+				rec.Close()
+			}
+		}
+	}
+}
