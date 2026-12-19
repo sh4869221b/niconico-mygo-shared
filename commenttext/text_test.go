@@ -41,6 +41,23 @@ func TestListTruncationMarker(t *testing.T) {
 	}
 }
 
+func TestLineBreaksAtLimits(t *testing.T) {
+	if got := List("先頭\r\r\n\r続き\n\r末尾"); got != "先頭\n\n\n続き\n\n末尾" {
+		t.Errorf("consecutive CR and CRLF breaks: %q", got)
+	}
+	// The LF after the final CR is part of the last allowed rune.
+	full := strings.Repeat("あ", 4095)
+	if List(full+"\r\n\x00") != full+"\n" || List(full+"\r\n次") != full+"…" {
+		t.Error("CRLF at the rune limit changed the truncation marker")
+	}
+	if List(strings.Repeat("行\r\n", 63)+"末尾\r\n次") != strings.Repeat("行\n", 63)+"末尾…" {
+		t.Error("wrong list line count or marker")
+	}
+	if Overlay(strings.Repeat("行\r\n", 11)+"末尾\r\n次") != strings.Repeat("行\n", 11)+"末尾" {
+		t.Error("wrong overlay line count")
+	}
+}
+
 func TestListAndOverlayShortText(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, list, overlay string
@@ -85,8 +102,10 @@ func FuzzFormatMatchesRewrite(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
+		// Keep the original two-pass normalization as the reference.
+		normalized := strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 		list := List(s)
-		if list != rewrite(s, 4096, 64, true) || Overlay(s) != rewrite(s, 240, 12, false) ||
+		if list != rewrite(normalized, 4096, 64, true) || Overlay(s) != rewrite(normalized, 240, 12, false) ||
 			OverlayForList(list) != Overlay(list) {
 			t.Fatal("fast path changed formatted text")
 		}

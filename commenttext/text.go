@@ -54,11 +54,19 @@ func format(body string, maxRunes, maxLines int, markTruncated bool) string {
 }
 
 func rewrite(body string, maxRunes, maxLines int, markTruncated bool) string {
-	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
 	var text strings.Builder
 	lines, runes := 1, 0
-	for _, r := range body {
-		if r == '\t' {
+	for i, r := range body {
+		// Fold each CRLF pair into one break as we write it. This also
+		// lets us stop at the output limit without copying the entire input.
+		switch r {
+		case '\n':
+			if i > 0 && body[i-1] == '\r' {
+				continue
+			}
+		case '\r':
+			r = '\n'
+		case '\t':
 			r = '　'
 		}
 		if runes == maxRunes || r == '\n' && lines == maxLines {

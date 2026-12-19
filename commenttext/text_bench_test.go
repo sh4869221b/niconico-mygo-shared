@@ -13,6 +13,9 @@ func BenchmarkCommentText(b *testing.B) {
 		{"multiline", "  １行目\n　２行目\n  aa"},
 		{"controls", "　歌詞\r\n  A\tB\x00"},
 		{"long", strings.Repeat("界", 350)},
+		{"CRLF", "歌詞\r\n　次の行\r\n ♪"},
+		{"mixedBreaks", strings.Repeat("　歌詞\r\n二人\r　ＡＢＣ\t", 4)},
+		{"largeMixedBreaks", strings.Repeat("　歌詞\r\n二人\r　ＡＢＣ\t", 30000)},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
