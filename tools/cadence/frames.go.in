@@ -1,0 +1,104 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/sh4869221b/niconico-mygo-shared/danmaku"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	"runtime"
+	"time"
+)
+
+// rows
+
+func check(e error) {
+	if e != nil {
+		panic(e)
+	}
+}
+func main() {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	for _, size := range []int{960, 1280, 1920} {
+		measure(size, size*9/16)
+	}
+}
+
+type Result struct {
+	Width                                            int
+	Mode                                             string
+	Frame                                            int
+	Media                                            int64
+	Glyphs, Class48, Class112, Total, Different, Max int
+	Times                                            [2][]int64
+	Wall                                             [2][]int64
+}
+
+func measure(w, h int) {
+	device, e := d3d11.NewFrames(w, h)
+	check(e)
+	fmt.Println("adapter", device.Name(), device.Software())
+	device.Release()
+	gpu, e := d3d11.NewOffscreen(w, h)
+	check(e)
+	defer gpu.Release()
+	for _, mode := range []string{"L", "M", "T", "H", "R"} {
+		if w == 1920 && mode == "R" {
+			continue
+		}
+		var overlay danmaku.Overlay
+		box := ui.Rect{W: float32(w), H: float32(h)}
+		cues := rows(mode)
+		var media int64
+		rec := ui.NewRecorder(func(c *ui.Context) {
+			ui.Box(c).Fill().Background(ui.RGB(45, 62, 91)).Children(func() { overlay.Draw(c, box, cues, media, nil) })
+		}, ui.RecorderOptions{Width: w, Height: h})
+		for frame := 0; frame < 9; frame++ {
+			media = 3180 + int64(frame*1000*2/60)
+			s := rec.Frame(time.Duration(frame) * time.Second / 60)
+			stats := Result{Width: w, Mode: mode, Frame: frame, Media: media, Glyphs: len(s.Glyphs)}
+			var known []byte
+			// Warm both variants. Use the same clock, content, atlas, device and
+			// draw order, alternating which path draws first. Readbacks are outside
+			// the GPU timestamp interval and are not presentations.
+			for j, m := range []int{0, 1, 0, 1, 1, 0} {
+				m ^= frame & 1
+				d3d11.Specialize = m == 1
+				start := time.Now()
+				duration, e := gpu.Render(s)
+				check(e)
+				wall := time.Since(start)
+				if j < 2 {
+					pixels, e := gpu.ProbeImage()
+					check(e)
+					if j == 0 {
+						known = pixels
+					} else {
+						if len(known) != len(pixels) {
+							panic("size")
+						}
+						for i, c := range known {
+							d := int(c) - int(pixels[i])
+							if d < 0 {
+								d = -d
+							}
+							if d != 0 {
+								stats.Different++
+								stats.Max = max(stats.Max, d)
+							}
+						}
+					}
+					stats.Class48, stats.Class112, stats.Total = gpu.ProbeCounts()
+				} else if duration > 0 {
+					stats.Times[m] = append(stats.Times[m], duration.Microseconds())
+					stats.Wall[m] = append(stats.Wall[m], wall.Microseconds())
+				}
+			}
+			raw, err := json.Marshal(stats)
+			check(err)
+			fmt.Println("scene", string(raw))
+		}
+		rec.Close()
+	}
+}

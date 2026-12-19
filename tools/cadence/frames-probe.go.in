@@ -1,0 +1,54 @@
+package d3d11
+
+import (
+	"fmt"
+	"time"
+)
+
+var Specialize bool
+
+func init() {
+	// Only test the two exact combinations which otherwise use the
+	// all-classes path. Evaluate unmodified shader sources.
+	n := len(classShaders) - 1
+	if classShaders[n].classes != 126 {
+		panic("different shader set")
+	}
+	next := append([]classShader(nil), classShaders[:n]...)
+	for _, cls := range []uint32{48, 112} {
+		for _, q := range next {
+			if cls&^q.classes == 0 {
+				panic("different shader order")
+			}
+		}
+		t := time.Now()
+		v, p, err := compileClass(cls)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println("fxc", cls, len(v), len(p), time.Since(t))
+		next = append(next, classShader{cls, v, p})
+	}
+	classShaders = append(next, classShaders[n])
+}
+func (o *Offscreen) ProbeImage() ([]byte, error) {
+	pix, _, err := o.r.read()
+	return pix, err
+}
+func (o *Offscreen) ProbeCounts() (int, int, int) {
+	a, b := 0, 0
+	for _, bt := range o.r.b.Batches {
+		switch cl := bt.Classes(); cl {
+		case 48, 112:
+			if Specialize && (o.r.classes[cl] == nil || o.r.classes[cl].ps == 0) {
+				panic("shader unavailable")
+			}
+			if cl == 48 {
+				a += int(bt.Count)
+			} else {
+				b += int(bt.Count)
+			}
+		}
+	}
+	return a, b, len(o.r.b.Instances)
+}
