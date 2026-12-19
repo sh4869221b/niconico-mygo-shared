@@ -99,6 +99,22 @@ video="mygo/ui/video/mf_windows.go"
 src=(base/video).read_text(encoding="utf-8")
 token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"
 assert src.count(token)==1
+if "func (e *mfEngine) observeResume(" in src:
+    # Measure the first eligible frame as the reference even if no
+    # picture can be transferred yet. Still require a picture to clear.
+    a="landed, to, stepped := e.landed, e.seekTo, e.stepped"
+    assert src.count(a)==1
+    src=src.replace(a, a+"""
+       watch := MotionMode == "early" && e.resumePendingLocked()
+       initial := watch && e.resumeTime < 0
+    """)
+    a="e.traceMeasure58Frame(tick, pts, changed, decision, stepStamp, step)"
+    assert src.count(a)==1
+    src=src.replace(a,"""if initial || watch && changed {
+          e.observeResume(callGetDouble(e.engine,engineGetCurrentTime))
+        }
+        """+a)
+    src=src.replace("check := e.resumePendingLocked()", 'check := MotionMode!="early" && e.resumePendingLocked()')
 initial="func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {\n\te.mu.Lock()"
 assert src.count(initial)==1
 src=src.replace(initial,initial+"""
