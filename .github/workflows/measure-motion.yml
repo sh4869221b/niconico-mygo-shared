@@ -7,6 +7,7 @@ permissions:
 env:
   CGO_ENABLED: "0"
   GOWORK: "off"
+  PYTHONUTF8: "1"
   GOTOOLCHAIN: local
 jobs:
   cadence:

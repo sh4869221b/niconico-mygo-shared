@@ -9,9 +9,9 @@ shared=Path(shared).resolve()
 work.mkdir(parents=True,exist_ok=True)
 subprocess.run([sys.executable,str(here/"watch.py"),str(shared),str(work)],check=True)
 mf=work/"mf_windows.go"
-src=mf.read_text().replace("e.pausedSeek.transferred(pts)","MotionVideoPTS=100*pts; e.pausedSeek.transferred(pts)")+"\nvar MotionVideoPTS int64\n"
-mf.write_text(src)
-s=(here/"main_windows.go").read_text()
+src=mf.read_text(encoding="utf-8").replace("e.pausedSeek.transferred(pts)","MotionVideoPTS=100*pts; e.pausedSeek.transferred(pts)")+"\nvar MotionVideoPTS int64\n"
+mf.write_text(src,encoding="utf-8")
+s=(here/"main_windows.go").read_text(encoding="utf-8")
 s=s.replace('"github.com/sh4869221b/niconico-mygo-shared/danmaku"','"testing"\n "sort"')
 s=s.replace('func main() {','func TestMain(_ *testing.M) {')
 s=s.replace('func rows(mode string) []danmaku.Cue {','func rows(mode string) []timedComment {')
@@ -72,6 +72,6 @@ s=s.replace('video.SetMeasure58Trace(nil)','').replace('time.AfterFunc(8*time.Se
 dest=work/'player_test.go'
 dest.write_text(s,encoding='utf-8')
 overlay=work/'overlay.json'
-repl=json.loads(overlay.read_text())
+repl=json.loads(overlay.read_text(encoding="utf-8"))
 repl['Replace'][str(copy/'shared_player_test.go')]=str(dest)
 overlay.write_text(json.dumps(repl))
