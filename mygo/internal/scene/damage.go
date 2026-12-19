@@ -351,7 +351,7 @@ func (d *Differ) opBounds(s *Scene, out []image.Rectangle) []image.Rectangle {
 	for i := range s.Ops {
 		op := &s.Ops[i]
 		var b image.Rectangle
-		corners := false
+		corners, reshaped := false, false
 		switch op.Kind {
 		case OpFill, OpImage, OpEffect, OpHole:
 			b = outset(op.Transform.Bounds(op.Rect), reach(op.Transform))
@@ -364,10 +364,15 @@ func (d *Differ) opBounds(s *Scene, out []image.Rectangle) []image.Rectangle {
 				b = outset(op.Transform.Bounds(box), reach(op.Transform))
 			}
 		case OpGlyphs:
+			// Check the same transforms as Reshaped while measuring the
+			// run, without walking all its glyphs a second time.
+			reshaped = op.Transform.Set && !op.Transform.moves()
 			// The glyphs without transforms of their own as one box, which
 			// the op's transform maps, the others each.
 			x0, y0, x1, y1 := float32(math.MaxFloat32), float32(math.MaxFloat32), float32(-math.MaxFloat32), float32(-math.MaxFloat32)
-			for _, g := range s.Glyphs[op.Start:op.End] {
+			glyphs := s.Glyphs[op.Start:op.End]
+			for j := range glyphs {
+				g := &glyphs[j]
 				// The GPU's renderers draw the bitmap's own size, at a
 				// whole pixel.
 				w, h := max(g.W, float32(g.UW)), max(g.H, float32(g.VH))
@@ -375,6 +380,7 @@ func (d *Differ) opBounds(s *Scene, out []image.Rectangle) []image.Rectangle {
 					x0, y0, x1, y1 = min(x0, g.X), min(y0, g.Y), max(x1, g.X+w), max(y1, g.Y+h)
 					continue
 				}
+				reshaped = reshaped || !g.Transform.moves()
 				m := op.Transform.Mul(g.Transform)
 				b = b.Union(outset(m.Bounds(Rect{X: g.X, Y: g.Y, W: w, H: h}), reach(m)))
 			}
@@ -410,7 +416,10 @@ func (d *Differ) opBounds(s *Scene, out []image.Rectangle) []image.Rectangle {
 		// So does a clip that starts or stops holding one that reaches
 		// into its rounded corners, or those of a clip it is in
 		// (ClipCorners).
-		if corners || op.Kind != OpPopClip && Reshaped(s, op) {
+		if op.Kind != OpGlyphs && op.Kind != OpPopClip && !corners {
+			reshaped = Reshaped(s, op)
+		}
+		if corners || reshaped {
 			j := len(d.pushes) - 1
 			if op.Kind == OpPushClip {
 				j--
