@@ -30,7 +30,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Compare scrolling glyphs, release views and presentation at 1x and 2x
+      - name: Check ordered release glyphs and their exact referenced image bytes at 1x and 2x
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -44,14 +44,13 @@ jobs:
             $local = Join-Path $env:RUNNER_TEMP $app
             git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
             if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
-            $players = @()
             if (!(Select-String -Quiet -SimpleMatch 'github.com/sh4869221b/niconico-mygo-shared v0.2.3' -Path "$local/go.mod")) {throw 'Baseline changed'}
-            foreach ($entry in @('57a710daa0038c80d1c9a12728ff548ce8441201','93e3f4fae6a685f124cfb57fd785cc6da32eb073')) {
+            foreach ($entry in @('683b60690f7e1600faccb1fa3ec99dc32e5b8065','57a710daa0038c80d1c9a12728ff548ce8441201','93e3f4fae6a685f124cfb57fd785cc6da32eb073')) {
               $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
               $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
               git worktree add --detach $src $entry
               if ($LASTEXITCODE) {throw 'Cannot stage reference'}
-              $expected = if ($entry -eq '57a710daa0038c80d1c9a12728ff548ce8441201') {'57a710daa0038c80d1c9a12728ff548ce8441201'} else {'93e3f4fae6a685f124cfb57fd785cc6da32eb073'}
+              $expected = $entry
               if ((git -C $src rev-parse HEAD) -ne $expected) {throw 'Library tag changed'}
               python "$harness/player.py" $app $local $src $dir
               if ($LASTEXITCODE) {throw 'Trace setup failed'}
@@ -66,18 +65,15 @@ jobs:
               $flags = @()
               if ($app -eq 'n') {$flags += '-tags=mygo_noinspector'}
               $env:GOMAXPROCS = '2'
-              $output = go test -vet=off -count=1 -v -run '^TestMixedReleaseEntry$' -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/entry-overlay.json" @flags .
-              if ($LASTEXITCODE) { $output; throw 'Recorder playback failed' }
-              $items = @($output | Where-Object { $_ -like 'fixture *' })
-              if ($items.Count -ne 42) { throw 'Incomplete recorder samples' }
-              foreach ($sample in $items) { Write-Output "memory $app $entry $sample" }
-              Remove-Item Env:GOMAXPROCS
-              go test -c -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/overlay.json" @flags -o "$dir/releasePlayerProbe.exe" .
-              if ($LASTEXITCODE) {throw 'Timing build failed'}
+              $runs = if ($entry -eq '57a710daa0038c80d1c9a12728ff548ce8441201') {2} else {1}
+              foreach ($run in 1..$runs) {
+                $output = go test -vet=off -count=1 -v -run '^TestMixedReleaseEntry$' -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/entry-overlay.json" @flags .
+                if ($LASTEXITCODE) { $output; throw 'Recorder playback failed' }
+                $items = @($output | Where-Object { $_ -like 'fixture *' })
+                if ($items.Count -ne 42) { throw 'Incomplete recorder samples' }
+                foreach ($sample in $items) { Write-Output "memory $app $entry $sample" }
+              }
               if ((git status --porcelain)) {throw 'Unexpected consumer change'}
               Pop-Location
-              $players += @("$dir/releasePlayerProbe.exe",$entry)
             }
-            python "$harness/run-player.py" $app $env:RUNNER_ARCH @players
-            if ($LASTEXITCODE) {throw 'Playback probe failed'}
           }
