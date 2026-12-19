@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==3 and [t[1] for t in targets[:2]]==['v0.2.0','13c6af8c10915dd7bb8755d1865d8f50df4ce853'] and len(targets[2][1])==40
+assert [t[1] for t in targets]==['9e7014244708afb59b93fc0ebee05325e91c26ef','repeated']
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -70,7 +70,7 @@ def run(fps,rate,mode,variant,method):
             costs["gap"]=dist([(y["Start"]-x["Submit"])/1e6 for x,y in zip(timed,timed[1:]) if x["Submit"]>=x["Start"]])
             costs["glyphs"]=dist([z["Glyphs"]for z in timed])
             costs["padded"]=[]
-            if mode in ("W","J"):
+            if mode in ("U","R","J","W","H","L"):
                 for a,b in zip(timed,timed[1:]):
                     if 2100<=a["OverlayMS"]<4400:
                         gpu=stamps.get(a["DrawBegin"])
@@ -112,12 +112,14 @@ def compare(fps,rate,mode,variant,reverse,offset=0):
         if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
         if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
 
-for cycle in range(3):
-    for fps in ((30,60) if cycle!=1 else (60,30)):
-        for j,mode in enumerate(("L","H","W","J")):
+for cycle in range(4):
+    for fps in ((30,60) if cycle%2==0 else (60,30)):
+        for j,mode in enumerate(("R","U","J","L","H")):
+            if fps==30 and mode in ("L","H","J"):continue
+            if cycle>1 and mode in ("L","H"):continue
             reverse=(cycle+j+int(fps==60))%2==1
-            compare(fps,2,mode,"watch"+str(cycle),reverse,(cycle+j)%3)
-            if cycle==0 and mode in ("L","H","W","J"):
+            compare(fps,2,mode,"watch"+str(cycle),reverse)
+            if cycle==0 and fps==60:
                 compare(fps,1,mode,"watch"+str(cycle),not reverse)
 for fps in (30,"30a"):
     compare(fps,2,"L","seek",fps==30)
