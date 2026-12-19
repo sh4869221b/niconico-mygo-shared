@@ -26,15 +26,15 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Compare the same scene with and without zero-alpha stroke borders
+      - name: Compare the same scene with merged and separate D3D11 classes
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $tmp = Join-Path $env:RUNNER_TEMP "renderer-test"
-          $sha = '87265aeb52691b419bd876bfdb56a9b4396b8f7f'
+          $sha = '12988e5488e33b129f475e8da6c65eadbf07f436'
           git worktree add --quiet --detach "$tmp" $sha
           if ($LASTEXITCODE -or (git -C $tmp rev-parse HEAD) -ne $sha) {throw 'Shared commit unavailable'}
-          python tools/cadence/outline.py "$tmp"
+          python tools/cadence/variant-batches.py "$tmp"
           if ($LASTEXITCODE) {throw 'Setup failed'}
           Set-Location $tmp
           go run -buildvcs=false -tags=mygo_noinspector -mod=readonly ./mygo/measureframes
