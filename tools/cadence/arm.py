@@ -24,8 +24,9 @@ def run(fps,method,rate,mode="L"):
         print("native",label,json.dumps(report,separators=(',',':')),flush=True)
     except Exception as e:print("error",label,e)
 
-for method in ("later","twice","before","default","both","plain"):run(30,method,2)
-for method in ("later","default","both"):run("30a",method,2)
-for method in ("later","default","both"):
-    for rate in (.75,1,1.5,2):run(60,method,rate)
-run(60,"default",2,"H")
+
+for method in ("later","noquery","set","aftercheck","current","three"):run(30,method,2)
+for method in ("later","noquery","set","current"):run("30a",method,2)
+for rate in (.5,.75,1,1.25,1.5,1.75,2):run(60,"current",rate)
+run(60,"current",2,"H")
+for i in range(3):run("30a","current",2)

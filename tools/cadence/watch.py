@@ -72,13 +72,15 @@ video="mygo/ui/video/mf_windows.go"
 src=(base/video).read_text(encoding="utf-8")
 token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"
 assert src.count(token)==1
+src=src.replace("if e.ex != 0 && uint32(callSetDouble(e.ex, engineExIsRateSupported, r)) == 0 {",'if MotionMode!="noquery" && e.ex != 0 && uint32(callSetDouble(e.ex,engineExIsRateSupported,r))==0 {')
 src=src.replace("result := callSetDouble(e.engine, engineSetPlaybackRate, r)","""
- if MotionMode=="before" {
-  MotionStatus=uint32(callSetDouble(e.engine,engineSetDefaultRate,r))
- }
  result := callSetDouble(e.engine, engineSetPlaybackRate, r)
- if !failed(result) && MotionMode=="default" {
-  MotionStatus=uint32(callSetDouble(e.engine,engineSetDefaultRate,r))
+ if !failed(result) && MotionMode=="aftercheck" && e.ex!=0 {
+    _=callSetDouble(e.ex,engineExIsRateSupported,r)
+ }
+ if !failed(result) && (MotionMode=="current"||MotionMode=="three") {
+    MotionStatus=uint32(callSetDouble(e.engine,engineSetPlaybackRate,r))
+    if MotionMode=="three"{MotionStatus=uint32(callSetDouble(e.engine,engineSetPlaybackRate,r))}
  }
  """)
 put(video,src.replace(token,token+"""

@@ -167,22 +167,19 @@ func main() {
 				return
 			}
 			if !initialized && ((mode == "direct" || mode == "pref") ||
-				((mode == "playing" || mode == "later" || mode == "both" || mode == "default" || mode == "before" || mode == "twice" || mode == "plain") && stream.Position() >= 750*time.Millisecond) ||
+				((mode == "playing" || mode == "later" || mode == "both" || mode == "default" || mode == "before" || mode == "twice" || mode == "plain" || mode == "noquery" || mode == "set" || mode == "aftercheck" || mode == "current" || mode == "three") && stream.Position() >= 750*time.Millisecond) ||
 				(mode == "after" && !stream.Preparing())) {
 
-				if err := stream.TrySetRate(float64(rate)); err != nil {
-					fail = err
-					stop()
-					return
-				}
-				if mode == "pref" || mode == "both" {
+				if mode == "set" {
 					stream.SetRate(rate)
-				}
-				if mode == "twice" {
+				} else {
 					if err := stream.TrySetRate(rate); err != nil {
 						fail = err
 						stop()
 						return
+					}
+					if mode == "pref" || mode == "both" {
+						stream.SetRate(rate)
 					}
 				}
 				initialized = true

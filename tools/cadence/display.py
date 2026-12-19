@@ -45,22 +45,21 @@ def run(fps,mode,rate):
     key=tag+"-"+str(fps)+"-"+mode+"-"+str(rate)
     file=p.parent.parent/(key+'.csv')
     exe=Path(target)
-    with file.open("wb") as csvout:
-        mon=subprocess.Popen([tool,"--process_name",exe.name,"--v1_metrics","--qpc_time","--output_stdout","--session_name","SharedOverlay"+str(os.getpid()),"--no_track_input","--no_console_stats","--timed","10","--terminate_after_timed","--terminate_on_proc_exit"],stdout=csvout,stderr=subprocess.PIPE)
-        try:mon.wait(timeout=1.0)
-        except subprocess.TimeoutExpired:pass
-        app=subprocess.Popen([target,str(p/(str(fps)+'.mp4')),str(rate),mode,"later"],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-        try:out,err=app.communicate(timeout=19)
-        except subprocess.TimeoutExpired:
-            app.kill()
-            out,err=app.communicate()
-        try:_,errors=mon.communicate(timeout=12)
-        except subprocess.TimeoutExpired:
-            mon.kill()
-            _,errors=mon.communicate()
-    if errors or err or mon.returncode:
-        print("probe-status",key,app.returncode,mon.returncode,(errors+err)[-500:].decode('utf-8',errors='replace'),flush=True)
-    blob=file.read_bytes()
+    app=subprocess.Popen([target,str(p/(str(fps)+'.mp4')),str(rate),mode,'later'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={**os.environ,"CADENCE_BARRIER":"1"})
+    mon=subprocess.Popen([tool,"--process_id",str(app.pid),"--v1_metrics","--qpc_time","--output_file",str(file),"--session_name","SharedOverlay"+str(app.pid),"--no_track_gpu","--no_track_input","--no_console_stats","--timed","8","--terminate_after_timed"],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    try:mon.wait(timeout=1.35)
+    except subprocess.TimeoutExpired:pass
+    early=mon.poll()
+    try:out,err=app.communicate(b'1',timeout=19)
+    except subprocess.TimeoutExpired:
+        app.kill()
+        out,err=app.communicate()
+    try:result,errors=mon.communicate(timeout=12)
+    except subprocess.TimeoutExpired:
+        mon.kill()
+        result,errors=mon.communicate()
+    print("probe-status",key,app.returncode,early,mon.returncode,repr((errors+err+result)[-500:]),flush=True)
+    blob=file.read_bytes() if file.exists()else b''
     lines=blob.decode("utf-16" if blob.startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig',errors='replace').splitlines()
     skip=next((i for i,t in enumerate(lines) if "ProcessID" in t),0)
     raw=[x for x in csv.DictReader(lines[skip:]) if x.get('ProcessID')==str(app.pid)]
