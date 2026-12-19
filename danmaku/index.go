@@ -44,6 +44,11 @@ func (b *coverage) change(y float32, delta int32) {
 }
 
 func (b *coverage) add(c verticalBand, delta int32) {
+	// Empty buckets need both endpoints. Add them in order with one growth.
+	if len(*b) == 0 && c.top < c.bottom && delta != 0 {
+		*b = append(*b, overlapEdge{Y: c.top, delta: delta}, overlapEdge{Y: c.bottom, delta: -delta})
+		return
+	}
 	b.change(c.top, delta)
 	b.change(c.bottom, -delta)
 }
@@ -107,10 +112,43 @@ func firstEntrance(cues []Cue, at int64) int {
 	return k
 }
 
+// Reserve two edges per row for small coverage sets. Large groups
+// often share boundaries, so let their slices grow only as needed.
+const coverageHintRows = 8
+
 func (s *scrollIndex) release(k int, b verticalBand) {
 	for j := len(s.released) - 1 - k; j < len(s.released); j += j & -j {
+		// Bucket j covers j & -j consecutive entrance slots.
+		if s.released[j] == nil {
+			s.released[j] = make(coverage, 0, 2*min(j&-j, coverageHintRows))
+		}
 		s.released[j].add(b, 1)
 	}
+}
+
+// Hold at most two ordinary index windows per direction. Keep only
+// compact buckets (up to one doubling of the initial band hint).
+const (
+	reusableWindow = 4 * placementHistory
+	reusableEdges  = 4 * coverageHintRows
+)
+
+// Drop the current membership, including all clearance events. These
+// slices contain only numbers. No cue or shaped layout survives here.
+func (s *scrollIndex) reset() {
+	if cap(s.clearAt) > reusableWindow {
+		*s = scrollIndex{}
+		return
+	}
+	clear(s.clearAt)
+	for i, bands := range s.released {
+		if cap(bands) > reusableEdges {
+			s.released[i] = nil
+		} else {
+			s.released[i] = bands[:0]
+		}
+	}
+	*s = scrollIndex{clearAt: s.clearAt[:0], released: s.released[:0]}
 }
 
 func (s *scrollIndex) collect(p *placement, cues []Cue, i int, width, margin float32, optional bool) {
@@ -136,7 +174,15 @@ func (s *scrollIndex) collect(p *placement, cues []Cue, i int, width, margin flo
 		for end > i+1 && cues[end-1].Style.Position != Scroll {
 			end--
 		}
-		*s = scrollIndex{base: base, clearAt: make([]clearanceBucket, end-base), released: make([]coverage, end-base+1)}
+		n := end - base
+		if cap(s.clearAt) < n || cap(s.clearAt) > reusableWindow {
+			*s = scrollIndex{base: base, clearAt: make([]clearanceBucket, n), released: make([]coverage, n+1)}
+		} else {
+			s.reset()
+			s.base = base
+			s.clearAt = s.clearAt[:n]
+			s.released = s.released[:n+1]
+		}
 	}
 	cues = cues[s.base : s.base+len(s.clearAt)]
 	boxes := p.boxes[s.base:]
@@ -199,9 +245,21 @@ func summarizeGroup(boxes []plannedComment, rows []int) *placementGroup {
 		b := boxes[i].Box
 		g.first, g.last = min(g.first, i), max(g.last, i)
 		g.minWidth, g.maxWidth = min(g.minWidth, b.Width), max(g.maxWidth, b.Width)
-		g.bands.add(boxes[i].band, 1)
 	}
 	return g
+}
+
+// Many groups are merged or rejected by their time and width bounds
+// without ever contributing to a conflict. The assigned boxes are
+// immutable for the lifetime of this group, so defer the vertical index.
+func (f *placementGroup) include(p *placement, optional bool) {
+	if f.bands == nil {
+		f.bands = make(coverage, 0, 2*min(len(f.rows), coverageHintRows))
+		for _, i := range f.rows {
+			f.bands.add(p.boxes[i].band, 1)
+		}
+	}
+	p.include(f.bands, optional)
 }
 
 func (f *placementGroup) collect(p *placement, c plannedComment, end int, width, margin float32) {
@@ -211,13 +269,13 @@ func (f *placementGroup) collect(p *placement, c plannedComment, end int, width,
 	a, b := p.boxes[f.first], p.boxes[f.last]
 	if f.first == f.last {
 		if gap := c.horizontalGap(a, width); gap < margin {
-			p.include(f.bands, gap >= LabelWidthAllowance)
+			f.include(p, gap >= LabelWidthAllowance)
 		}
 		return
 	}
 	if f.last < end && a.End > c.Start {
 		if c.position != Scroll && a.position != Scroll {
-			p.include(f.bands, false)
+			f.include(p, false)
 			return
 		}
 		// For either crossing direction, delaying the other label
@@ -234,7 +292,7 @@ func (f *placementGroup) collect(p *placement, c plannedComment, end int, width,
 		a.Width, b.Width = f.minWidth, f.minWidth
 		worst := max(c.horizontalGap(a, width), c.horizontalGap(b, width))
 		if worst < LabelWidthAllowance || best >= LabelWidthAllowance && worst < margin {
-			p.include(f.bands, best >= LabelWidthAllowance)
+			f.include(p, best >= LabelWidthAllowance)
 			return
 		}
 	}
