@@ -1,11 +1,11 @@
 """Timing in actual released views using generated, local clips and synthetic rows."""
 from pathlib import Path
-import json,os,subprocess,sys,time
+import json,os,subprocess,sys
 from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==2 and [t[1] for t in targets]==['683b60690f7e1600faccb1fa3ec99dc32e5b8065','61ff190cbaf831fc4444139bd38271692a39e1b5']
+assert len(targets)==3 and [t[1] for t in targets]==['683b60690f7e1600faccb1fa3ec99dc32e5b8065', '47d78a6b6f2c8818dfa5536d5c14a5bf24753730', '3f6c8ad907fa44a4c30a2ec309d323a321186021']
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -57,14 +57,10 @@ def run(fps,rate,mode,variant,method):
     name=f"{app}-{ref}-{fps}-{rate}-{mode}-{variant}-{method}"
     exe=[player,str(Path(__file__).resolve().parent/(str(fps)+".mp4")),str(rate),mode,variant]
     try:
-        started=time.monotonic()
         r=subprocess.run(exe,env={**os.environ,'SPEED_METHOD':method,'DXGI_OBSERVE':'1' if variant.startswith('watch') else '0'},capture_output=True,timeout=20)
         if r.stderr:print("warning",name,r.returncode,r.stderr.decode("utf-8","replace")[:1200],flush=True)
         data=json.loads(r.stdout)
         frames=data["frames"]
-        first,final=(frames[0],frames[-1]) if frames else ({},{})
-        names=["Start","Media","NativeRate","NativeReady","Preparing","PTS","Stage","Submit","Count"]
-        print("resume",name,json.dumps(dict(elapsed=round(time.monotonic()-started,5),code=r.returncode,frames=len(frames),first={k:first.get(k)for k in names},last={k:final.get(k)for k in names},warning=bool(r.stderr)),separators=(",",":")),flush=True)
         hits=[[z["Stage"],z["OverlayMS"],int(z["Media"]//1000000),z["Count"],z["Glyphs"],int(z["Built"]-z["Start"]),z["FlowHits"],z["FixedHits"],*z.get("Cost",[])] for z in frames if z["Stage"]==1 and 1300e6<=z["Media"]<4500e6]
         print("flow",name,json.dumps(hits,separators=(",",":")),flush=True)
         def report(z):
@@ -142,8 +138,16 @@ def compare(fps,rate,mode,variant,reverse,offset=0):
     for player,ref in (targets[offset:]+targets[:offset])[::(-1 if reverse else 1)]:
         if not run(fps,rate,mode,variant,"standard"):errors.append((ref,fps,rate,mode,variant))
 
-
 errors=[]
-for cycle in range(20):
-    compare("30hd",2,"L","watch"+str(cycle),bool(cycle%2))
+# Two passes over all six tag permutations for each burst. One pass for
+# the low-density controls. Flip the order of the source frame rates.
+for cycle in range(12):
+    cases=[("30hd","H"),("60hd","H")]
+    if cycle % 2 == 0:
+        cases.extend([("30hd","L"),("60hd","L")])
+    if cycle % 2:
+        cases.reverse()
+    for fps,kind in cases:
+        turn = (cycle if kind=="H" else cycle//2) + (3 if fps=="60hd" else 0)
+        compare(fps,2,kind,"watch"+str(cycle),(turn//3)%2==1,turn%3)
 if errors:print("diagnosis errors",json.dumps(errors),flush=True);sys.exit(2)

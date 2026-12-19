@@ -14,10 +14,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm]
-        player: [d]
+        os: [windows-latest]
+        player: [d, n]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,7 +27,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Repeat cold ARM64 Desktop startup of the 30 fps clip and log first-frame timing
+      - name: Recheck moving bursts at 2x with 30 and 60 fps sources across three stable tags
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -43,12 +43,12 @@ jobs:
             if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
             $players = @()
             if (!(Select-String -Quiet -SimpleMatch 'github.com/sh4869221b/niconico-mygo-shared v0.2.3' -Path "$local/go.mod")) {throw 'Baseline changed'}
-            foreach ($entry in @('683b60690f7e1600faccb1fa3ec99dc32e5b8065','61ff190cbaf831fc4444139bd38271692a39e1b5')) {
+            foreach ($entry in @('683b60690f7e1600faccb1fa3ec99dc32e5b8065','47d78a6b6f2c8818dfa5536d5c14a5bf24753730','3f6c8ad907fa44a4c30a2ec309d323a321186021')) {
               $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
               $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
               git worktree add --detach $src $entry
               if ($LASTEXITCODE) {throw 'Cannot stage reference'}
-              $expected = if ($entry -eq '683b60690f7e1600faccb1fa3ec99dc32e5b8065') {'683b60690f7e1600faccb1fa3ec99dc32e5b8065'} else {'61ff190cbaf831fc4444139bd38271692a39e1b5'}
+              $expected = $entry
               if ((git -C $src rev-parse HEAD) -ne $expected) {throw 'Library tag changed'}
               python "$harness/player.py" $app $local $src $dir
               if ($LASTEXITCODE) {throw 'Trace setup failed'}
@@ -64,18 +64,6 @@ jobs:
               if ($LASTEXITCODE) {throw 'Cannot configure test build'}
               $flags = @()
               if ($app -eq 'n') {$flags += '-tags=mygo_noinspector'}
-              $env:GOMAXPROCS = '2'
-              if ($entry -eq '683b60690f7e1600faccb1fa3ec99dc32e5b8065') {
-                $warm = go test -vet=off -count=1 -v -run '^TestMixedReleaseEntry$' -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/entry-overlay.json" @flags .
-                if ($LASTEXITCODE) { $warm; throw 'Recorder warmup failed' }
-                if (@($warm | Where-Object { $_ -like 'fixture *' }).Count -ne 42) {throw 'Incomplete warmup'}
-              }
-              $output = go test -vet=off -count=1 -v -run '^TestMixedReleaseEntry$' -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/entry-overlay.json" @flags .
-              if ($LASTEXITCODE) { $output; throw 'Recorder playback failed' }
-              $items = @($output | Where-Object { $_ -like 'fixture *' })
-              if ($items.Count -ne 42) { throw 'Incomplete recorder samples' }
-              foreach ($sample in $items) { Write-Output "memory $app $entry $sample" }
-              Remove-Item Env:GOMAXPROCS
               go test -c -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/overlay.json" @flags -o "$dir/releasePlayerProbe.exe" .
               if ($LASTEXITCODE) {throw 'Timing build failed'}
               if ((git status --porcelain)) {throw 'Unexpected consumer change'}
