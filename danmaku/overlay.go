@@ -165,7 +165,9 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 		d.Active = active
 	}
 	d.glyphEstimate = d.ReserveBurst(comments[d.Next:], ms)
-	extra := 0
+	// One caption cannot reach the standalone hint threshold.
+	multiple := d.Next+1 < len(comments) && comments[d.Next+1].Start <= ms
+	adjustment, changed := 0, false
 	for d.Next < len(comments) && comments[d.Next].Start <= ms {
 		c := comments[d.Next]
 		if c.End <= d.placement.cut {
@@ -188,15 +190,18 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 				layout = held[c.Row]
 			}
 			d.Layouts = append(d.Layouts, layout)
-			if d.glyphEstimate > 0 && c.Style.Position != Scroll && len(c.Body) > burstRunes && d.glyphEstimate+extra < burstGlyphLimit {
-				extra += fixedGlyphsBeyondHint(c.Body, box.Width, d.Width)
+			if multiple && c.Style.Position != Scroll && len(c.Body) > burstRunes {
+				delta := fixedGlyphAdjustment(c.Body, box.Width, d.Width, d.glyphEstimate > 0)
+				// Opposite adjustments can cancel. The painter still needs scratch.
+				changed = changed || delta != 0
+				adjustment += delta
 			}
 		}
 	}
-	if extra > 0 {
+	if adjustment >= fixedGlyphMinimum || d.glyphEstimate > 0 && changed {
 		// LabelPainter can briefly need both passes for a 64-glyph
 		// scratch buffer before it drops spaces from the final scene.
-		d.glyphEstimate = min(burstGlyphLimit, d.glyphEstimate+extra+2*64)
+		d.glyphEstimate = min(burstGlyphLimit, d.glyphEstimate+adjustment+2*64)
 	}
 	clear(held)
 	if len(d.Active) == 0 {
@@ -275,23 +280,37 @@ func (d *Overlay) liveLayouts(ms int64) []ui.LabelLayout {
 const (
 	burstRunes      = 24
 	burstGlyphLimit = 2 * burstRunes * 15000
+	// Below 64 rows, reserve only for a group of long captions larger
+	// than a single 240-rune label, including both outline and fill.
+	fixedGlyphMinimum = 2 * 256
 )
 
-// Most of a long scrolling line is outside the clip. Fixed captions
-// shrink to fit, so their visible text can far exceed the initial hint.
-// Only count the extra non-space glyphs and allow for partial glyphs
-// at the edges when even the fitted line is wider than the viewport.
-func fixedGlyphsBeyondHint(body string, width, viewport float32) int {
-	n := 0
+// Return the change to the base hint for a fixed caption. Shrinking
+// long captions to fit can reveal more than 24 glyphs. Spacing in
+// comment art can leave far fewer visible. Never shrink the estimate
+// just because the caption is clipped: other lines might still fit.
+func fixedGlyphAdjustment(body string, width, viewport float32, reserved bool) int {
+	n, total := 0, 0
 	for _, r := range body {
+		total++
 		if !unicode.IsSpace(r) {
 			n++
 		}
 	}
+	if reserved && total >= burstRunes && n <= burstRunes {
+		// ReserveBurst counted a full 24 runes, including whitespace.
+		return 2 * (n - burstRunes)
+	}
 	if width > viewport {
 		n = min(n, int(float32(n)*viewport/width)+4)
 	}
-	return 2 * max(0, n-burstRunes)
+	if n <= burstRunes {
+		return 0
+	}
+	if reserved {
+		n -= burstRunes
+	}
+	return 2 * n
 }
 
 // ReserveBurst avoids repeated growth and copying when a frame admits
