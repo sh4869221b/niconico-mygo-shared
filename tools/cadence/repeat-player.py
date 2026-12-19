@@ -112,3 +112,69 @@ patch(f,'f := rec.Frame(time.Duration(i) * time.Second / 60)','''ui.RepeatScroll
   cover(digest)
  }''')
 patch(f,'"Samples": samples','"Samples": samples,"GlyphHash":fmt.Sprintf("%016x",pixels),"Timing":measures,"Hits":totals,"PainterSize":unsafe.Sizeof(ui.LabelPainter{}),"GeoHash":fmt.Sprintf("%016x",geom),"Pixels":fmt.Sprintf("%016x",images),"Reads":references')
+
+# Compare masks in scene order and separate the glyph cache's physical slot
+# from its bitmap. The reference is written only in RUNNER_TEMP.
+patch(f,'"L","H","V","G","E","Q","D"','"L","H"')
+patch(f,'import (','import (\n "os"\n "encoding/gob"\n "path/filepath"\n "bytes"')
+patch(f,'var references int','''var references int
+ type sampleTable struct{Order []uint64; Images map[uint64][]byte}
+ filename:=filepath.Join(os.Getenv("RUNNER_TEMP"),fmt.Sprintf("glyph-%d-%s-%d.bin",width,kind,rate))
+ reference:=os.Getenv("SAMPLE_FIRST")=="1"
+ var saved sampleTable
+ if reference{
+   saved.Images=make(map[uint64][]byte)
+ }else{
+   in,err:=os.Open(filename);if err!=nil{t.Fatal(err)}
+   if err=gob.NewDecoder(in).Decode(&saved);err!=nil{t.Fatal(err)}
+   in.Close()
+ }
+ type sampleDiff struct {Index int; Clock int64; X,Y,W,H float32; RGBA [4]byte; Prior,Later string; Changed,Max int; Color,Subpixel bool}
+ var mismatches,frames,altered,maxByte int
+ var first []sampleDiff
+ known:=make(map[uint64][]byte)
+''')
+patch(f,' clear(blocks)',''' startedWith:=mismatches
+ clear(blocks)''')
+patch(f,'   blocks[key]=digest','''   if _,ok:=known[digest];!ok{
+    var rows []byte
+    for k:=0;k<int(g.VH);k++{
+      start:=((int(g.V)+k)*a.W+int(g.U))*a.BPP
+      rows=append(rows,a.Pix[start:][:int(g.UW)*a.BPP]...)
+    }
+    known[digest]=rows
+    if reference{saved.Images[digest]=rows}
+   }
+   blocks[key]=digest''')
+patch(f,'  cover(digest)\n }','''  cover(digest)
+  if reference{
+   saved.Order=append(saved.Order,digest)
+  }else{
+   before:=saved.Order[used+j]
+   x,y:=saved.Images[before],known[digest]
+   if !bytes.Equal(x,y){
+    if len(x)!=len(y){t.Fatal("image shape changed")}
+    mismatches++
+    change,worst:=0,0
+    for idx,v:= range x{
+      d:=int(v)-int(y[idx]);if d<0{d=-d}
+      if d!=0{change++}
+      worst=max(worst,d)
+    }
+    altered+=change
+    maxByte=max(maxByte,worst)
+    if len(first)<6{
+     first=append(first,sampleDiff{j,nsStart,g.X,g.Y,g.W,g.H,[4]byte{g.Color.R,g.Color.G,g.Color.B,g.Color.A},fmt.Sprintf("%016x",before),fmt.Sprintf("%016x",digest),change,worst,g.Colored,g.Subpixel})
+    }
+   }
+  }
+ }
+ if startedWith!=mismatches{frames++}''')
+patch(f,'data, err := json.Marshal','''if reference{
+ out,err:=os.Create(filename);if err!=nil{t.Fatal(err)}
+ if err=gob.NewEncoder(out).Encode(&saved);err!=nil{t.Fatal(err)}
+ if err=out.Close();err!=nil{t.Fatal(err)}
+ }
+ if used!=len(saved.Order){t.Fatal("glyph count changed")}
+ data, err := json.Marshal''')
+patch(f,'"Reads":references','"Reads":references,"Diff":[4]int{mismatches,frames,altered,maxByte},"FirstDiff":first,"Base":reference')
