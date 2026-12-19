@@ -187,6 +187,15 @@ func TestLongLabelPainter(t *testing.T) {
 }
 
 func TestRepeatedCenteredLabels(t *testing.T) {
+	checkRepeatedLabels(t, true)
+}
+
+func TestRepeatedScrollingLabels(t *testing.T) {
+	checkRepeatedLabels(t, false)
+}
+
+func checkRepeatedLabels(t *testing.T, centered bool) {
+	t.Helper()
 	// A separate painter for each label has no earlier glyphs to reuse.
 	// Compare its output with one group, including clips and other paints.
 	grouped, replayed := false, false
@@ -196,11 +205,12 @@ func TestRepeatedCenteredLabels(t *testing.T) {
 			group := labels.Painter(p)
 			fill := RGBA(45, 90, 210, .63)
 			stroke := NewTextStroke(1, RGB(12, 9, 4))
+			y := float32(3)
 			draw := func(x float32, body string, color Color, outline TextStroke) {
 				if !grouped {
 					group = labels.Painter(p)
 				}
-				group.Draw(nil, Rect{X: x, Y: 3, W: r.W - 4, H: 48}, body, Font{Family: "Arial", Size: 14}, color, outline, true)
+				group.Draw(nil, Rect{X: x, Y: y, W: r.W - 4, H: 48}, body, Font{Family: "Arial", Size: 14}, color, outline, centered)
 			}
 			body := "repeat 123\nABC"
 			for range 16 {
@@ -223,6 +233,16 @@ func TestRepeatedCenteredLabels(t *testing.T) {
 			draw(1, body, fill, NewTextStroke(2, RGB(10, 8, 6)))
 			draw(2, body, fill, stroke)
 			draw(2, "change 123\nABC", fill, stroke)
+			if !centered {
+				// Same horizontal position, different rows and clip edges.
+				for _, x := range []float32{1, -13.25, r.W - 22.5, 1} {
+					for i := range 24 {
+						y = float32(i%4)*12 + 3
+						draw(x, body, fill, stroke)
+					}
+				}
+				y = 3
+			}
 			draw(1, body, fill, stroke)
 			p.Clip(Rect{X: r.W / 2, W: 40, H: r.H}, 0, func() {
 				draw(1, body, fill, stroke)
@@ -251,5 +271,25 @@ func TestRepeatedCenteredLabels(t *testing.T) {
 	}
 	if !replayed || int(end) != len(want) || !slices.Equal(s.Glyphs, want) {
 		t.Fatalf("replayed %t, got %d glyphs, want %d in the same order", replayed, len(s.Glyphs), len(want))
+	}
+}
+
+func TestScrollingReplayGate(t *testing.T) {
+	var p LabelPainter
+	a := &text.Layout{Runes: []rune("one!")}
+	b := &text.Layout{Runes: []rune("two!")}
+	// A different layout with the same last rune collides at this x.
+	for _, l := range []*text.Layout{a, b, a} {
+		for i := 0; i < 4; i++ {
+			if p.repeatedColumn(l, 12.25) {
+				t.Fatalf("checking an isolated column at sample %d", i+1)
+			}
+		}
+		if !p.repeatedColumn(l, 12.25) {
+			t.Fatal("column not considered after four earlier labels")
+		}
+	}
+	if p.repeatedColumn(a, 12.75) {
+		t.Fatal("scattered x qualified for replay")
 	}
 }

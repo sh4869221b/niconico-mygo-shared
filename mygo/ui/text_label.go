@@ -75,11 +75,19 @@ type labelCopy struct {
 	begin, end int32
 }
 
+// A scrolling wave can place the same text at the same x on many rows.
+type labelColumn struct {
+	layout *text.Layout
+	x      float32
+	count  uint32
+}
+
 // LabelPainter collects consecutive labels in the same clip during one
 // paint callback. Each glyph has its own color, so the stroke and fill
 // of one label can precede those of the next in a single scene operation.
 type LabelPainter struct {
 	recent  [128]labelCopy // only within this callback
+	columns [8]labelColumn
 	p       *Painter
 	dir     Direction
 	last    int
@@ -185,6 +193,20 @@ func (labels *LabelPainter) replay(e *labelCopy, k labelStamp) bool {
 	return true
 }
 
+// Avoid filling the replay table for isolated or staggered labels.
+// Four earlier matches make the column a candidate. Only replay's
+// full stamp and operation checks can authorize a copy.
+func (labels *LabelPainter) repeatedColumn(l *text.Layout, x float32) bool {
+	key := math.Float32bits(x)*0x9e3779b9>>29 ^ uint32(l.Runes[len(l.Runes)-1])
+	c := &labels.columns[key%uint32(len(labels.columns))]
+	if c.layout != l || c.x != x {
+		*c = labelColumn{l, x, 1}
+		return false
+	}
+	c.count++
+	return c.count > 4
+}
+
 // paintCachedLabel looks up both images under one lock per line. Collect
 // the whole label before drawing so all strokes precede all fills, even on
 // a cache miss or when we run out of scratch and use textForeground.
@@ -199,7 +221,8 @@ func (labels *LabelPainter) paintCachedLabel(l *text.Layout, r Rect, fill Color,
 	}
 	var repeated *labelCopy
 	var stamp labelStamp
-	if l.Params.Align == text.Center && len(l.Runes) > 0 && len(p.s.Glyphs) >= 128 {
+	if len(l.Runes) > 0 && len(p.s.Glyphs) >= 128 &&
+		(l.Params.Align == text.Center || labels.repeatedColumn(l, r.X)) {
 		// Integer row positions have similar low bits. Use the upper
 		// seven bits of a multiplicative hash and distinguish common
 		// prefixes by their last rune. replay checks the full key.

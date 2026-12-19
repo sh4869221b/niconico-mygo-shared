@@ -37,6 +37,8 @@
 
 [文字画像の再配置の変更](tools/atlas-growth.patch) は `internal/scene/atlas.go`、`internal/scene/atlas_test.go`、`internal/text/raster.go` に適用します。文字画像を格納する領域の拡大と再配置が重なる場合に、必要な画像を新しい位置へ直接コピーします。拡大後の寸法、画像の配置、描画に使うテクスチャの更新通知は従来どおりです。
 
+[重なった移動コメントの描画の変更](tools/scrolling-label.patch) は `ui/text_label.go` と `ui/text_label_test.go` に適用します。同じ横座標に同じレイアウトが集中したときも、同じ描画命令内で縦座標・色・縁取り・透明度などが一致した字形を描画順に再利用します。
+
 ## ビルドに関連する通知
 
 [third_party/](third_party/) の本文は Niconeon v0.1.13 の同名ファイルです。アプリの配布時は使用したツールチェーンとモジュールのバージョンに合わせて同梱してください。
