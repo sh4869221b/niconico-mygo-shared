@@ -100,19 +100,32 @@ src=(base/video).read_text(encoding="utf-8")
 token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"
 assert src.count(token)==1
 assert src.count('state      media.State')==1
-src=src.replace('state      media.State','state media.State; resumeOnPicture uint8')
-src=src.replace('case eventWaiting:','case eventWaiting: e.resumeOnPicture=0')
+src=src.replace('state      media.State','state media.State; resumeCheck bool; resumeTime float64')
+src=src.replace('case eventWaiting:','case eventWaiting: e.resumeCheck=false')
 src=src.replace('case eventPlaying, eventCanPlay:',"""case 15:
- if MotionMode=="recover" && e.state==media.Buffering{
-    if e.resumeOnPicture==0 {e.resumeOnPicture=2}
- }else{
-    e.recordMeasure58WakeEvent(event, false)
-    e.mu.Unlock()
-    return
+ if MotionMode=="recover" && e.state==media.Buffering && !e.resumeCheck {
+    e.resumeCheck=true; e.resumeTime=-1
  }
+ e.recordMeasure58WakeEvent(event, false)
+ e.mu.Unlock()
+ return
  case eventPlaying, eventCanPlay:
- e.resumeOnPicture=0""")
-src=src.replace('if e.state == media.Loading {','if e.state == media.Buffering && e.resumeOnPicture>0 { e.resumeOnPicture--; if e.resumeOnPicture==0 {e.state=media.Ready} }; if e.state == media.Loading {')
+ e.resumeCheck=false""")
+marker='if e.state == media.Loading {\n\t\te.state = media.Ready\n\t}\n\te.mu.Unlock()'
+assert src.count(marker)==1
+src=src.replace(marker,"""if e.state == media.Loading {e.state=media.Ready}
+ verifyClock:=e.state==media.Buffering && e.resumeCheck && e.seekSince.IsZero()
+ e.mu.Unlock()
+ if verifyClock {
+ seconds:=callGetDouble(e.engine,engineGetCurrentTime)
+ e.mu.Lock()
+ if e.state==media.Buffering && e.resumeCheck && e.seekSince.IsZero() && seconds>=0 {
+ if e.resumeTime>=0 && seconds>e.resumeTime {e.state=media.Ready;e.resumeCheck=false}
+ e.resumeTime=seconds
+ }
+ e.mu.Unlock()
+ }""")
+src=src.replace('e.seekTo, e.seekSince, e.landed = d, time.Now(), false','e.seekTo, e.seekSince, e.landed = d, time.Now(), false; e.resumeTime=-1')
 assert src.count('e.state = media.Buffering')==1 and src.count('if e.state == media.Buffering {')==1
 src=src.replace('e.state = media.Buffering','e.state = media.Buffering;MotionWaitNS.Store(time.Now().UnixNano())').replace('if e.state == media.Buffering {','if e.state == media.Buffering { MotionRestartNS.Store(time.Now().UnixNano())')
 initial="func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {\n\te.mu.Lock()"

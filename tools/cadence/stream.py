@@ -38,7 +38,7 @@ def run(exe,ref,rate,method):
             child=subprocess.Popen([exe,url,str(rate),"M",method],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             reached=h.start_gate.wait(9)
             gated=time.monotonic()-now
-            if reached:h.resume.wait(7.4 if rate==1 else 5.3)
+            if reached:h.resume.wait((7.4,6.5,7.9,7.2)[cycle] if rate==1 else (5.3,5.1,5.6,5.25)[cycle])
             released=time.monotonic()-now
             h.resume.set()
             out,err=child.communicate(timeout=27)
@@ -78,11 +78,12 @@ def run(exe,ref,rate,method):
     if stops:
         start=stops[-1][0]
         edge=[[round(z["Start"]/1e6),round(z["PTS"]/1e6),round(z["Media"]/1e6),int(z["Buffer"])] for a,z in zip(rows,rows[1:]) if z["Start"]>=(start-80)*1e6 and (a["PTS"]!=z["PTS"] or a["Buffer"]!=z["Buffer"])][:10]
-    report=dict(edge=edge,server=[reached,round(gated,3),round(released,3)],count=len(rows),marks=marks,hold=held,marked=marked,states=states[:35],after=span(timed),late=sum(v["Buffer"] for v in timed if v["Media"]>6400e6),afterReady=sorted(set(v["NativeReady"]%65536 for v in timed)))
+    early=sum(1 for span in held for z in rows if span[-2]*1e6+120e6 < z["Start"] < span[-1]*1e6-40e6 and not z["Buffer"] and any(m[1]==12 and m[0]*1e6+150e6<z["Start"] for m in marks))
+    report=dict(edge=edge,early=early,server=[reached,round(gated,3),round(released,3)],count=len(rows),marks=marks,hold=held,marked=marked,states=states[:35],after=span(timed),late=sum(v["Buffer"] for v in timed if v["Media"]>6400e6),afterReady=sorted(set(v["NativeReady"]%65536 for v in timed)))
     print("stream",ref+"-"+str(rate)+"-"+str(cycle)+"-"+method,json.dumps(report,separators=(',',':')),flush=True)
     return child.returncode==0 and len(timed)>3 and rows[-1]["Media"]>=8200e6 and reached
 status=True
-for cycle in range(3):
+for cycle in range(4):
     for rate in ((1,2) if not cycle else ((1,) if platform=="X64" else (2,))):
         variants=[(*targets[1],"stream"),(*targets[1],"recover")]
 
