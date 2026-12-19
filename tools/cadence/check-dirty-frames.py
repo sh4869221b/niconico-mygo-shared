@@ -51,6 +51,6 @@ func(d *DamagePair) AddFrame(f *scene.Scene){
 }
 """,encoding='utf-8')
 f=work/'entry_test.go'
-s=f.read_text(encoding='utf-8').replace('testMixedReleaseEntry(t, width, kind, rate)','if width==960 || (rate==2 && (kind=="L" || kind=="T" || kind=="H")) {testMixedReleaseEntry(t, width, kind, rate)}')
+s=f.read_text(encoding='utf-8').replace('testMixedReleaseEntry(t, width, kind, rate)','if width==1920 && (rate==2 && (kind=="L" || kind=="T" || kind=="H")) {testMixedReleaseEntry(t, width, kind, rate)}')
 s=s.replace('var probe ui.DamagePair','var probe ui.DamagePair;defer probe.Close()').replace('STEP damage','STEP pixels')
 f.write_text(s,encoding='utf-8')

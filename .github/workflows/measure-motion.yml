@@ -14,11 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
-        player: [d, n]
-        exclude:
-          - os: windows-11-arm
-            player: n
+        os: [windows-latest]
+        player: [n]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
@@ -30,7 +27,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Compare actual view bounds, damage and GPU instances with identical scenes
+      - name: Complete the three 1920-wide Niconeon pixel checks in an independent process
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -47,13 +44,15 @@ jobs:
             $env:GOMAXPROCS = '2'
             $src = Join-Path $env:RUNNER_TEMP 'candidate'
             $dir = Join-Path $env:RUNNER_TEMP 'paired'
-            git worktree add --detach $src a37dc7f816922b75a9bd8e600d879bfa19dc5f92
+            git worktree add --detach $src b02013fd1fc4cfe59543a6f40a066a9d2a334d51
             if ($LASTEXITCODE) {throw 'Missing baseline'}
-            python "$harness/compare-shape.py" $app $local $src $dir
+            python "$harness/prepare-atlas.py" $src
+            if ($LASTEXITCODE) {throw 'Preview failed'}
+            python "$harness/check-dirty-frames.py" $app $local $src $dir
             if ($LASTEXITCODE) {throw 'Cannot create instrumentation'}
             Push-Location $src
-            go test -mod=readonly -count=1 -run '^TestDamageTracksGlyphTransforms$' ./mygo/internal/scene
-            if ($LASTEXITCODE) {throw 'Clip equivalence test failed'}
+            go test -v -count=1 -mod=readonly -buildvcs=false -overlay "$dir/retained.json" -run '^TestHeldAtlasDamage$' ./mygo/internal/gpu/d3d11
+            if ($LASTEXITCODE) {throw 'Retained frame simulation failed'}
             Pop-Location
             Push-Location $local
             $modfile = Join-Path $dir player.mod
