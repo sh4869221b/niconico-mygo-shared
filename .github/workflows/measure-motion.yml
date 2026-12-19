@@ -30,7 +30,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Check subpixel invalidation and compare partial redraws for both views
+      - name: Verify retained D3D11 redraw decisions and compare partial images to full draws
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -51,8 +51,12 @@ jobs:
             if ($LASTEXITCODE) {throw 'Missing baseline'}
             python "$harness/prepare-atlas.py" $src
             if ($LASTEXITCODE) {throw 'Preview failed'}
-            python "$harness/compare-damage.py" $app $local $src $dir
+            python "$harness/check-dirty-frames.py" $app $local $src $dir
             if ($LASTEXITCODE) {throw 'Cannot create instrumentation'}
+            Push-Location $src
+            go test -v -count=1 -mod=readonly -buildvcs=false -overlay "$dir/retained.json" -run '^TestHeldAtlasDamage$' ./mygo/internal/gpu/d3d11
+            if ($LASTEXITCODE) {throw 'Retained frame simulation failed'}
+            Pop-Location
             Push-Location $local
             $modfile = Join-Path $dir player.mod
             Copy-Item go.mod $modfile

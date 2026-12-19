@@ -1,0 +1,51 @@
+package d3d11
+
+import (
+	"bytes"
+	"fmt"
+	"runtime"
+	"testing"
+
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/scene"
+)
+
+func TestHeldAtlasDamage(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	for _, fixed := range []bool{false, true} {
+		func() {
+			scene.ProbeNew = fixed
+			f, err := NewFrames(48, 32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Release()
+			if f.r.ctx1 == 0 {
+				t.Fatal("no partial drawing")
+			}
+			s := &scene.Scene{Width: 48, Height: 32, Clear: scene.Color{A: 255},
+				MaskAtlas: scene.NewAtlas(1, 32, 32), ColorAtlas: scene.NewAtlas(4, 32, 32),
+				Ops:    []scene.Op{{Kind: scene.OpGlyphs, End: 1}},
+				Glyphs: []scene.Glyph{{X: 8, Y: 10, W: 8, H: 8, U: 2, V: 3, UW: 8, VH: 8, Color: scene.Color{R: 255, G: 255, B: 255, A: 255}, Subpixel: true}},
+			}
+			if err := f.Draw(s); err != nil {
+				t.Fatal(err)
+			}
+			check := func(a *scene.Atlas) bool {
+				f.r.held = true // simulate retention after Present, without a visible window
+				a.Put(2, 3, 8, 8, bytes.Repeat([]byte{255}, 64*a.BPP), 8*a.BPP)
+				drawn, err := f.r.drawFrame(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return drawn
+			}
+			mask := check(s.MaskAtlas)
+			color := check(s.ColorAtlas)
+			fmt.Println("PROBE retained", fixed, mask, color)
+			if mask == fixed || color != fixed {
+				t.Fatal("wrong redraw", mask, color)
+			}
+		}()
+	}
+}
