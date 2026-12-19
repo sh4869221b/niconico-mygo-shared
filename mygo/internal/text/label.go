@@ -27,6 +27,10 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
 	// Scale and stroke apply to the line. A fallback font can change
 	// the shade, even when the glyph ID and font size are identical.
 	key := glyphKey{scale: uint32(scale*256 + 0.5), subpixel: subpixel, stroke: stroke}
+	// After an allocation failed, glyph would return an empty image
+	// for this key until MakeRoom. Use the same result on the first
+	// pass only. Never put this placeholder in the atlas or its hints.
+	var omitted atlasEntry
 	for i := range glyphs {
 		g := &glyphs[i]
 		pen := (x + g.X) * scale
@@ -45,7 +49,14 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
 		key.subX = uint8(q)
 		edge, e := s.lookupLabel(key)
 		if edge == nil {
-			return nil, false
+			if _, out := s.outGlyphs[key]; !out || s.rooms != 0 {
+				return nil, false
+			}
+			edge = &omitted
+			// lookupLabel stops at the first missing stroke.
+			fillKey := key
+			fillKey.stroke = 0
+			e = s.glyphs[fillKey]
 		}
 		// A space can have cached entries for both passes but no pixels.
 		// Keep those entries live without spending a scratch slot or
@@ -55,7 +66,12 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
 		clipFill := pen > right*scale || pen+(g.Advance+g.Size)*scale < left*scale
 		if !clipFill {
 			if e == nil {
-				return nil, false
+				fillKey := key
+				fillKey.stroke = 0
+				if _, out := s.outGlyphs[fillKey]; !out || s.rooms != 0 {
+					return nil, false
+				}
+				e = &omitted
 			}
 			e.used = s.frame
 		}

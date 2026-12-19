@@ -212,3 +212,95 @@ func TestCachedLabelRefreshesFontAndShade(t *testing.T) {
 		t.Fatal("a missing font must still fall back")
 	}
 }
+
+func TestCachedLabelHonorsFailedPassUntilRepaint(t *testing.T) {
+	for _, full := range []string{"stroke", "fill", "both"} {
+		t.Run(full, func(t *testing.T) {
+			s := New()
+			defer s.CloseEngine()
+			eng := &retryEngine{engine: s.engine()}
+			s.eng, s.subpixel, s.frame = eng, true, 8
+			s.EnableGlyphHints()
+			s.MaskAtlas = scene.NewAtlas(1, 16, 16)
+			s.ColorAtlas = scene.NewAtlas(4, 16, 16)
+			block := func(a *scene.Atlas) {
+				if _, _, ok := a.Alloc(15, 15); !ok {
+					t.Fatal("could not fill atlas")
+				}
+			}
+			if full != "fill" {
+				block(s.MaskAtlas)
+			}
+			if full != "stroke" {
+				block(s.ColorAtlas)
+			}
+			f := &Font{Size: 14}
+			s.places[placeKey{f, 256, true}] = placement{n: 4, round: true}
+			line := Line{Glyphs: []Glyph{{Font: f, ID: 3, X: 1.25}}}
+			var buf [1]LabelGlyph
+			lookup := func() []LabelGlyph {
+				got, _ := s.CachedLabel(buf[:], &line, scene.Rect{}, scene.Rect{W: 32}, 1, 2, 0, true)
+				return got
+			}
+			if lookup() != nil {
+				t.Fatal("first miss bypassed the painter")
+			}
+			stroke := s.StrokeGlyph(f, 3, 1, 1.25, 0, true, 2)
+			if lookup() != nil {
+				t.Fatal("unseen fill treated as omitted")
+			}
+			fill := s.Glyph(f, 3, 1, 1.25, 0, true)
+			if !s.Full() || stroke.OK != (full == "fill") || fill.OK != (full == "stroke") {
+				t.Fatal("unexpected atlas pressure", stroke, fill)
+			}
+			for _, e := range s.glyphs {
+				e.used = s.frame - 1
+			}
+			failed, calls, want := s.failed, eng.calls, s.want
+			for range 2 {
+				got := lookup()
+				if got == nil {
+					t.Fatal("repeated label fell back to the painter")
+				}
+				if full == "both" {
+					if len(got) != 0 {
+						t.Fatal("drew a missing pair")
+					}
+				} else if len(got) != 1 || got[0].Stroke != stroke || got[0].Fill != fill {
+					t.Fatal("repeated label lost a visible pass", got)
+				}
+			}
+			if !s.Full() || s.want != want || s.failed != failed || eng.calls != calls {
+				t.Fatal("changed retry or rasterization count")
+			}
+			for _, e := range s.glyphs {
+				if e.used != s.frame {
+					t.Fatal("live glyph not retained")
+				}
+			}
+			line.Glyphs[0].X = 1.5
+			if lookup() != nil {
+				t.Fatal("omission applied to a different fractional position")
+			}
+			line.Glyphs[0].X = 1.25
+			s.MakeRoom()
+			if s.Full() || lookup() != nil {
+				t.Fatal("omission survived repacking")
+			}
+			if full == "fill" {
+				// If room is still insufficient, leave recovery paints alone.
+				block(s.ColorAtlas)
+				if s.Glyph(f, 3, 1, 1.25, 0, true).OK || !s.Full() || lookup() != nil {
+					t.Fatal("skipped fallback on the recovery pass")
+				}
+				s.MakeRoom()
+			}
+			stroke = s.StrokeGlyph(f, 3, 1, 1.25, 0, true, 2)
+			fill = s.Glyph(f, 3, 1, 1.25, 0, true)
+			got := lookup()
+			if len(got) != 1 || !stroke.OK || !fill.OK || got[0].Stroke != stroke || got[0].Fill != fill {
+				t.Fatal("retry did not restore both passes", got)
+			}
+		})
+	}
+}
