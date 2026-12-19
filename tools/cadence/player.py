@@ -10,6 +10,17 @@ work.mkdir(parents=True,exist_ok=True)
 subprocess.run([sys.executable,str(here/"watch.py"),str(shared),str(work)],check=True)
 mf=work/"mf_windows.go"
 src=mf.read_text(encoding="utf-8").replace("e.pausedSeek.transferred(pts)","MotionVideoPTS=100*pts; e.pausedSeek.transferred(pts)")+"\nvar MotionVideoPTS int64\n"
+# Observe existing Media Foundation calls in the UI thread. No extra queries.
+assert src.count('fresh := tick == 0')==1
+assert src.count('changed = e.captureFrame()')==1
+src=src.replace('fresh := tick == 0', 'MotionTick++; MotionTickCode=uint32(tick); MotionTickPTS=pts; MotionCaptured=false;fresh := tick == 0')
+src=src.replace('changed = e.captureFrame()', 'changed = e.captureFrame(); MotionCaptured=changed')
+src+="""
+var MotionTick int
+var MotionTickCode uint32
+var MotionTickPTS int64
+var MotionCaptured bool
+"""
 mf.write_text(src,encoding="utf-8")
 s=(here/"main_windows.go").read_text(encoding="utf-8")
 s=s.replace('"github.com/sh4869221b/niconico-mygo-shared/danmaku"','"testing"\n "sort"')
@@ -83,6 +94,9 @@ s=s.replace("Stage int;", "Stage int; DisplayDelay,NowLag int64;").replace("Stag
 assert "DisplayDelay:int64(ui.DisplayDelay)" in s
 s=s.replace("Stage int;", "Stage int; GlyphCapacity int;").replace("last.Glyphs = n","last.Glyphs = n; last.GlyphCapacity = ui.GlyphCapacity")
 assert "last.GlyphCapacity = " in s
+s=s.replace("Stage int;", "Stage int; Tick int; TickCode uint32; TickPTS int64; Captured bool;")
+s=s.replace("Stage:stage,", "Stage:stage,Tick:video.MotionTick,TickCode:video.MotionTickCode,TickPTS:video.MotionTickPTS,Captured:video.MotionCaptured,")
+assert 'Captured:video.MotionCaptured' in s
 dest=work/'player_test.go'
 dest.write_text(s,encoding='utf-8')
 overlay=work/'overlay.json'
