@@ -1,0 +1,182 @@
+package ui
+
+import (
+	"bytes"
+	"fmt"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/scene"
+	"runtime"
+	"syscall"
+	"testing"
+	"unsafe"
+)
+
+var ownerMod = syscall.NewLazyDLL("kernel32.dll")
+var ownerCounter = ownerMod.NewProc("QueryPerformanceCounter")
+var ownerRate = ownerQPC(ownerMod.NewProc("QueryPerformanceFrequency"))
+
+func ownerQPC(p *syscall.LazyProc) int64 {
+	var t int64
+	r, _, _ := p.Call(uintptr(unsafe.Pointer(&t)))
+	if r == 0 || t <= 0 {
+		panic("bad clock")
+	}
+	return t
+}
+func ownerTime() int64      { return ownerQPC(ownerCounter) }
+func ownerNS(t int64) int64 { return t * 1e9 / ownerRate }
+
+func fillTile(a *scene.Atlas, value byte) {
+	x, y, ok := a.Alloc(12, 12)
+	if !ok || x != 0 || y != 0 {
+		panic("tile")
+	}
+	data := make([]byte, a.BPP*144)
+	for j := 0; j < len(data); j += a.BPP {
+		data[j] = value
+		if a.BPP == 4 {
+			data[j+1] = 255 - value
+			data[j+2] = 71
+			data[j+3] = 255
+		}
+	}
+	a.Put(0, 0, 12, 12, data, 12*a.BPP)
+}
+func ownerScene(wm, wc int, value byte) *scene.Scene {
+	white := scene.Color{255, 255, 255, 255}
+	a := scene.NewAtlas(1, wm, wm)
+	c := scene.NewAtlas(4, wc, wc)
+	fillTile(a, value)
+	fillTile(c, value)
+	return &scene.Scene{Width: 48, Height: 32, Scale: 1, Zoom: 1, Clear: scene.Color{0, 0, 0, 255}, MaskAtlas: a, ColorAtlas: c,
+		Ops:    []scene.Op{{Kind: scene.OpGlyphs, Start: 0, End: 2}},
+		Glyphs: []scene.Glyph{{X: 4, Y: 4, W: 12, H: 12, UW: 12, VH: 12, Color: white}, {X: 24, Y: 4, W: 12, H: 12, UW: 12, VH: 12, Colored: true, Color: white}}}
+}
+func ownerDraw(t *testing.T, r *d3d11.Frames, s *scene.Scene, p []byte) {
+	if err := r.Draw(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Read(p, 48, 32); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestTextureOwnership(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	a, b := ownerScene(256, 128, 0), ownerScene(256, 128, 255)
+	ref := func(s *scene.Scene) []byte {
+		g, err := NewTestFrames(48, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer g.Release()
+		p := make([]byte, 48*32*4)
+		ownerDraw(t, g, s, p)
+		return p
+	}
+	pa, pb := ref(a), ref(b)
+	different := func(x, y []byte) (int, int) {
+		m, c := 0, 0
+		for k, v := range x {
+			if v != y[k] {
+				if (k/4)%48 < 20 {
+					m++
+				} else {
+					c++
+				}
+			}
+		}
+		return m, c
+	}
+	m, c := different(pa, pb)
+	if m == 0 || c == 0 {
+		t.Fatal("weak control", m, c)
+	}
+	fmt.Println("PROBE", "ref", m, c)
+	for variant := 0; variant <= 2; variant++ {
+		d3d11.AtlasMode = variant
+		r, err := NewTestFrames(48, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := make([]byte, len(pa))
+		for i, s := range []*scene.Scene{a, b, a, b, a, b} {
+			ownerDraw(t, r, s, p)
+			want := pa
+			if s == b {
+				want = pb
+			}
+			m, c := different(p, want)
+			fmt.Println("PROBE", "swap", variant, i, m, c)
+			if variant != 0 && !bytes.Equal(p, want) {
+				t.Fatal("owner error", variant, i)
+			}
+		}
+		r.Release()
+	}
+}
+func TestSameSizeAtlas(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	r, err := NewTestFrames(48, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Release()
+	p := make([]byte, 48*32*4)
+	fmt.Println("PROBE", "adapter", r.Name(), r.Software())
+	for _, bpp := range []int{1, 4} {
+		for _, side := range []int{128, 256, 512, 1024, 2048} {
+			s := ownerScene(16, 16, 0)
+			a := scene.NewAtlas(bpp, side, side)
+			if bpp == 1 {
+				s.MaskAtlas = a
+			} else {
+				s.ColorAtlas = a
+			}
+			seen := [2][]byte{}
+			for i := 0; i < 2; i++ {
+				a.Reset()
+				fillTile(a, byte(i*255))
+				ownerDraw(t, r, s, p)
+				seen[i] = bytes.Clone(p)
+			}
+			if bytes.Equal(seen[0], seen[1]) {
+				t.Fatal("no visible change", bpp)
+			}
+			for _, burst := range []int{1, 4} {
+				for trial := -2; trial < 24; trial++ {
+					for j := 0; j < 2; j++ {
+						variant := ((trial + j + 2) % 2) * 2
+						d3d11.AtlasMode = variant
+						d3d11.AtlasCreate = 0
+						d3d11.AtlasUpdate = 0
+						elapsed, draw := int64(0), int64(0)
+						for rep := 0; rep < burst; rep++ {
+							k := (trial + rep + 2) % 2
+							a.Reset()
+							fillTile(a, byte(255*k))
+							start := ownerTime()
+							if err := r.Draw(s); err != nil {
+								t.Fatal(err)
+							}
+							draw += ownerTime() - start
+							if rep == burst-1 {
+								if err := r.Read(p, 48, 32); err != nil {
+									t.Fatal(err)
+								}
+							}
+							elapsed += ownerTime() - start
+							if rep == burst-1 && !bytes.Equal(p, seen[k]) {
+								t.Fatal("stale update", bpp, side, burst, trial, variant, k)
+							}
+						}
+						if trial >= 0 {
+							fmt.Println("STEP", bpp, side, burst, trial, j, variant, ownerNS(draw), ownerNS(elapsed), d3d11.AtlasCreate, d3d11.AtlasUpdate)
+						}
+					}
+				}
+			}
+		}
+	}
+}
