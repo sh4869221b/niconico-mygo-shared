@@ -176,7 +176,7 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 		d.Layouts = d.Layouts[:len(active)]
 		d.Active = active
 	}
-	older, moving := len(d.Active), 0
+	older, moving, spare := len(d.Active), 0, 0
 	d.glyphEstimate = d.ReserveBurst(comments[d.Next:], ms)
 	// One caption cannot reach the standalone hint threshold.
 	multiple := d.Next+1 < len(comments) && comments[d.Next+1].Start <= ms
@@ -205,6 +205,13 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 			d.Layouts = append(d.Layouts, layout)
 			if c.Style.Position == Scroll {
 				moving++
+				if d.glyphEstimate > 0 && len(c.Body) > burstRunes {
+					// Only discount a full two-pass estimate when less
+					// than half of it is needed for non-space runes.
+					if slots := burstGlyphHint(c.Body); slots < burstRunes && utf8.RuneCountInString(c.Body) >= burstRunes {
+						spare += 2*burstRunes - slots
+					}
+				}
 			} else if multiple && len(c.Body) > burstRunes {
 				delta := fixedGlyphAdjustment(c.Body, box.Width, d.Width, d.glyphEstimate > 0)
 				// Opposite adjustments can cancel. The painter still needs scratch.
@@ -212,6 +219,18 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 				adjustment += delta
 			}
 		}
+	}
+	// A second wave may occupy the space between the visible ends of
+	// scrolling art. Keep a full allowance for overlapping rows and
+	// shrink only if over half the original hint is still unused. This
+	// looks ahead at most one cue per sparse row in this burst.
+	spare -= 2 * burstRunes * older
+	for i := d.Next; spare > d.glyphEstimate/2 && i < len(comments) && comments[i].Start-ms < ScrollLifetime; i++ {
+		spare -= 2 * burstRunes
+	}
+	if spare > d.glyphEstimate/2 {
+		adjustment -= spare
+		changed = true
 	}
 	if adjustment >= fixedGlyphMinimum || d.glyphEstimate > 0 && changed {
 		// Leave room for both passes of a typical label, even where
@@ -345,18 +364,23 @@ func (d *Overlay) scrollingGlyphs(ms int64) int {
 		if item.End <= ms+ScrollLeadMS {
 			continue
 		}
-		n := 0
-		for _, r := range item.Body {
-			if !unicode.IsSpace(r) {
-				n++
-				if n == burstRunes {
-					break
-				}
-			}
-		}
-		glyphs += 2 * n
+		glyphs += burstGlyphHint(item.Body)
 	}
 	return min(burstGlyphLimit, glyphs)
+}
+
+// Count both passes of visible text up to the per-row burst estimate.
+func burstGlyphHint(body string) int {
+	n := 0
+	for _, r := range body {
+		if !unicode.IsSpace(r) {
+			n++
+			if n == burstRunes {
+				break
+			}
+		}
+	}
+	return 2 * n
 }
 
 // ReserveBurst avoids repeated growth and copying when a frame admits

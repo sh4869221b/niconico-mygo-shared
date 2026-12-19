@@ -21,6 +21,11 @@ func TestFixedBurstGlyphHint(t *testing.T) {
 		{"multiline", strings.Repeat("い", 30) + "\n" + strings.Repeat("う", 26), Bottom, 480, 64, 56},
 		{"spaced", "左" + strings.Repeat("　", 96) + "右", Top, 640, 64, 2},
 		{"moving", strings.Repeat("あ", 96), Scroll, 640, 64, 24},
+		{"moving-spaced", "左" + strings.Repeat("　", 78) + "右", Scroll, 640, 64, 2},
+		{"moving-lines", "上" + strings.Repeat(" ", 40) + "\n下", Scroll, 640, 64, 2},
+		{"moving-dense", strings.Repeat("字　", 24), Scroll, 640, 64, 24},
+		{"moving-short", strings.Repeat("あ", 10), Scroll, 640, 64, 10},
+		{"small-moving-spaced", "左" + strings.Repeat(" ", 40) + "右", Scroll, 640, 63, 0},
 		{"short", "字幕", Top, 640, 64, 2},
 		{"small-fitted", strings.Repeat("あ", 96), Top, 640, 8, 96},
 		{"small-clipped", strings.Repeat("あ", 96), Bottom, 1280, 8, 52},
@@ -60,6 +65,47 @@ func TestFixedBurstGlyphHint(t *testing.T) {
 			rec.Frame(time.Second)
 			if d.glyphEstimate != 0 {
 				t.Fatal("paused frame reserved another burst")
+			}
+		})
+	}
+}
+
+func TestScrollingArtAllowsForOverlaps(t *testing.T) {
+	const at = int64(1500)
+	const batch = 64
+	const full = 2 * burstRunes * batch
+	for _, tc := range []struct {
+		name            string
+		older, upcoming int
+		delay           int64
+		want            int
+	}{
+		{"alone", 0, 0, 0, 4*batch + 128},
+		{"overlap", 8, 4, 2000, 4*batch + 12*2*burstRunes + 128},
+		{"busy", 8, 24, 2000, full},
+		{"after expiry", 0, 64, ScrollLifetime, 4*batch + 128},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rows []timedComment
+			for range tc.older {
+				rows = append(rows, timedComment{Body: "先", VposMs: ScrollLeadMS})
+			}
+			for range batch {
+				rows = append(rows, timedComment{Body: "左" + strings.Repeat("　", 78) + "右", VposMs: at + ScrollLeadMS})
+			}
+			for range tc.upcoming {
+				rows = append(rows, timedComment{Body: "後", VposMs: at + tc.delay + ScrollLeadMS})
+			}
+			cues := makeDanmakuCues(rows)
+			var d Overlay
+			ms := at - 50
+			rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, ui.Rect{W: 960, H: 540}, cues, ms, nil) }, ui.RecorderOptions{Width: 960, Height: 540})
+			defer rec.Close()
+			rec.Frame(0)
+			ms = at
+			rec.Frame(25 * time.Millisecond)
+			if len(d.Active) != tc.older+batch || d.glyphEstimate != tc.want {
+				t.Fatalf("got %d active and hint %d, want %d and %d", len(d.Active), d.glyphEstimate, tc.older+batch, tc.want)
 			}
 		})
 	}
