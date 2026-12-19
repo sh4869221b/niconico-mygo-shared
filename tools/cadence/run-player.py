@@ -33,8 +33,7 @@ def run(fps,rate,mode,variant,method):
     except Exception as e:
         print("error",name,str(e),flush=True)
         return False
-methods=["release"]
-if platform=="ARM64":methods+=["current"]
+methods=["candidate"]
 for method in methods:
     for fps in (30,60):
         for mode in ("L","H"):
@@ -42,3 +41,5 @@ for method in methods:
                 if not run(fps,rate,mode,"run",method):sys.exit(2)
     run("30a",2,"L","seek",method)
     run("30",2,"H","seek",method)
+    run("30a",1.5,"L","seek",method)
+    run("60",0.75,"L","seek",method)

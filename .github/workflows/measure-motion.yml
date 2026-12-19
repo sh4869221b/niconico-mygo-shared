@@ -26,7 +26,19 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
+      - name: Exercise rate changes with the shipped local fixture
+        shell: pwsh
+        run: |
+          $over = Join-Path $env:RUNNER_TEMP 'rate'
+          python tools/cadence/rate.py $over
+          if ($LASTEXITCODE) { throw 'Rate setup failed' }
+          go test -mod=readonly -v -count=1 -run '^TestNativeRateAdvances$' -overlay "$over/base.json" ./playback
+          Write-Host "Reference result $LASTEXITCODE"
+          go test -mod=readonly -v -count=2 -run '^TestNativeRateAdvances$' -overlay "$over/replay.json" ./playback
+          Write-Host "Probe result $LASTEXITCODE"
+          if ($LASTEXITCODE) {throw 'Rate probe failed'}
       - name: Stage verified application sources and build their native player views
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

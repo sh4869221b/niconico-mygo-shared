@@ -75,6 +75,10 @@ assert src.count(token)==1
 src=src.replace("if e.ex != 0 && uint32(callSetDouble(e.ex, engineExIsRateSupported, r)) == 0 {",'if MotionMode!="noquery" && e.ex != 0 && uint32(callSetDouble(e.ex,engineExIsRateSupported,r))==0 {')
 src=src.replace("result := callSetDouble(e.engine, engineSetPlaybackRate, r)","""
  result := callSetDouble(e.engine, engineSetPlaybackRate, r)
+ if !failed(result) && MotionMode=="candidate" {
+   if runtime.GOARCH=="arm64" { callSetDouble(e.engine,engineSetPlaybackRate,r) }
+   MotionStatus=uint32(callSetDouble(e.engine,engineSetDefaultRate,r))
+ }
  if !failed(result) && MotionMode=="aftercheck" && e.ex!=0 {
     _=callSetDouble(e.ex,engineExIsRateSupported,r)
  }
