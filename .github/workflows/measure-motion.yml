@@ -14,8 +14,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm]
-        player: [d]
+        os: [windows-latest, windows-11-arm]
+        player: [d, n]
+        exclude:
+          - os: windows-11-arm
+            player: n
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -43,12 +46,12 @@ jobs:
             if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
             $players = @()
             if (!(Select-String -Quiet -SimpleMatch 'github.com/sh4869221b/niconico-mygo-shared v0.2.3' -Path "$local/go.mod")) {throw 'Baseline changed'}
-            foreach ($entry in @('v0.2.3','v0.2.4')) {
+            foreach ($entry in @('v0.2.4','06cef9b32702299d8eb04407b46ea0817a798dca')) {
               $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
               $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
               git worktree add --detach $src $entry
               if ($LASTEXITCODE) {throw 'Cannot stage reference'}
-              $expected = if ($entry -eq 'v0.2.3') {'683b60690f7e1600faccb1fa3ec99dc32e5b8065'} else {'91dc1b07ec3b11f1234ae5c8053578bfd93eddd4'}
+              $expected = if ($entry -eq 'v0.2.4') {'91dc1b07ec3b11f1234ae5c8053578bfd93eddd4'} else {'06cef9b32702299d8eb04407b46ea0817a798dca'}
               if ((git -C $src rev-parse HEAD) -ne $expected) {throw 'Library tag changed'}
               python "$harness/player.py" $app $local $src $dir
               if ($LASTEXITCODE) {throw 'Trace setup failed'}
@@ -60,6 +63,13 @@ jobs:
               if ($LASTEXITCODE) {throw 'Cannot configure test build'}
               $flags = @()
               if ($app -eq 'n') {$flags += '-tags=mygo_noinspector'}
+              $env:GOMAXPROCS = '2'
+              $output = go test -vet=off -count=1 -v -run '^TestMixedReleaseEntry$' -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/entry-overlay.json" @flags .
+              if ($LASTEXITCODE) { $output; throw 'Recorder playback failed' }
+              $items = @($output | Where-Object { $_ -like 'fixture *' })
+              if ($items.Count -ne 24) { throw 'Incomplete recorder samples' }
+              foreach ($sample in $items) { Write-Output "memory $app $entry $sample" }
+              Remove-Item Env:GOMAXPROCS
               go test -c -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/overlay.json" @flags -o "$dir/releasePlayerProbe.exe" .
               if ($LASTEXITCODE) {throw 'Timing build failed'}
               if ((git status --porcelain)) {throw 'Unexpected consumer change'}

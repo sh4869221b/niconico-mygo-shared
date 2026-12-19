@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==2 and [t[1] for t in targets]==['v0.2.3','v0.2.4']
+assert len(targets)==2 and [t[1] for t in targets]==['v0.2.4','06cef9b32702299d8eb04407b46ea0817a798dca']
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -88,10 +88,6 @@ def run(fps,rate,mode,variant,method):
                 media.append([round(v,4) for v in (x["Start"]/1e6,x["Media"]/1e6,x["OverlayMS"],x["PTS"]/1e6,x["Requested"]/1e6,x["MediaWork"]/1e6,x["Built"]/1e6,x["Submit"]/1e6,x["Last"],x["Glyph"],x["Glyphs"],x["Count"],gpu[1]/1e6 if gpu else -1)])
             print("waits",name,json.dumps(rows,separators=(",",":")),flush=True)
             print("timeline",name,json.dumps(media,separators=(",",":")),flush=True)
-            feed=[[round(x['Start']/1e6,4),round(x['Media']/1e6,4),x['OverlayMS'],round(x['PTS']/1e6,4), x['Tick'],x['TickCode'],
-                    round(x['TickPTS']/1e4,4) if x['TickCode']==0 else None, int(x['Captured']),int(x['NativeReady']),int(x['NativePaused']),int(x['Buffer']),int(x['Seeking']),
-                    x['Glyphs'],round(x['MediaWork']/1e6,4),round((x['Built']-x['Start'])/1e6,4)] for x in timed]
-            print("feed",name,json.dumps(feed,separators=(",",":")),flush=True)
             stats=stats_for(timed)
             costs={"frames":len(matched)}
             for j,field in enumerate(("main","gpu")):
@@ -140,10 +136,15 @@ def compare(fps,rate,mode,variant,reverse,offset=0):
     for player,ref in (targets[offset:]+targets[:offset])[::(-1 if reverse else 1)]:
         if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
 
-# Compare repeated video timestamps at identical loads. Leave DXGI polling off.
-for cycle in range(12):
-    for i,kind in enumerate(("H","S")):
-        compare("60hd",2,kind,"quiet"+str(cycle),(cycle+i)%2==1)
-    if cycle<4:
-        compare("60hd",2,"L","quiet"+str(cycle),cycle%2==0)
-        compare("60hd",1,"H","quiet"+str(cycle),cycle%2!=0)
+# Published library and a pinned candidate on the Dec 19 application tags. Counterbalance order.
+for cycle in range(4 if platform=="X64" else 3):
+    for i,(fps,kind) in enumerate((("30hd","L"),("60hd","L"),("30hd","H"),("60hd","H"),("60hd","T"),("60hd","S"))):
+        methods=("watch",)
+        if fps=="60hd" and kind in ("L","H") and platform=="X64":
+            methods=("watch","quiet") if (cycle+i)%2==0 else ("quiet","watch")
+        for method in methods:
+            compare(fps,2,kind,method+str(cycle),(cycle+i+(method=="quiet"))%2==1)
+    for i,kind in enumerate(("L","H","T","W","S")):
+        compare("60hd",1,kind,"watch"+str(cycle),(cycle+i)%2==1)
+for fps in ("30hd","60hd"):
+    compare(fps,2,"L","seek",fps=="30hd")

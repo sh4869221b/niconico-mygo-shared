@@ -1,0 +1,93 @@
+package main
+
+// This test uses the app's view and player controls, a synthetic clock and
+// memory video. It does not decode, submit, present or read a GPU surface.
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	"image"
+	"math"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+)
+
+type entryVideo struct{ frame *image.RGBA }
+
+func (v entryVideo) Next() (ui.VideoFrame, error) {
+	return ui.VideoFrame{Image: v.frame, Duration: time.Minute}, nil
+}
+func (entryVideo) Rewind() error           { return nil }
+func (entryVideo) Duration() time.Duration { return time.Minute }
+
+// INPUT
+
+func TestMixedReleaseEntry(t *testing.T) {
+	for _, width := range []int{960, 1280, 1920} {
+		for _, kind := range []string{"L", "H", "T", "S"} {
+			for _, rate := range []int{1, 2} {
+				testMixedReleaseEntry(t, width, kind, rate)
+			}
+		}
+	}
+}
+
+func testMixedReleaseEntry(t *testing.T, width int, kind string, rate int) {
+	stream, err := ui.NewVideoPlayer(entryVideo{image.NewRGBA(image.Rect(0, 0, 64, 36))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	messages := rows(kind)
+	cues := makeDanmakuCues(messages)
+	// SETUP
+	rec := ui.NewRecorder(draw, ui.RecorderOptions{Width: width, Height: width * 9 / 16})
+	defer rec.Close()
+	if stream.Rate() != float64(rate) {
+		t.Fatal(stream.Rate())
+	}
+	var prev, peak, total, used int
+	var growths [][2]int
+	var samples [][4]int
+	hash := uint64(14695981039346656037)
+	add := func(x int64) { hash = (hash ^ uint64(x)) * 1099511628211 }
+	for i := 0; i <= 300/rate; i++ {
+		f := rec.Frame(time.Duration(i) * time.Second / 60)
+		ms := overlay.Last
+		if ms != int64(i*rate*1000/60) {
+			t.Fatalf("wanted %d, got %d", i*rate*1000/60, ms)
+		}
+		add(ms)
+		add(int64(len(f.Glyphs)))
+		add(int64(len(overlay.Active)))
+		r := ui.Rect{W: overlay.Width, H: overlay.Height}
+		for j := range overlay.Active {
+			row := &overlay.Active[j]
+			b := row.Bounds(r, ms)
+			add(int64(row.Row))
+			for _, x := range [4]float32{b.X, b.Y, b.W, b.H} {
+				add(int64(math.Round(float64(x) * 64)))
+			}
+		}
+		if prev != cap(f.Glyphs) {
+			prev = cap(f.Glyphs)
+			total += prev
+			growths = append(growths, [2]int{int(ms), prev})
+		}
+		peak = max(peak, len(f.Glyphs))
+		used += len(f.Glyphs)
+		if ms == 2100 || ms == 3100 || ms == 5000 || i == 126/rate+1 || i == 186/rate-1 {
+			samples = append(samples, [4]int{int(ms), len(f.Glyphs), prev, len(overlay.Active)})
+		}
+	}
+	data, err := json.Marshal(map[string]any{
+		"Width": width, "Kind": kind, "Rate": rate, "Capacity": prev, "Growths": growths,
+		"SumCapacity": total, "Peak": peak, "Glyphs": used, "Hash": fmt.Sprintf("%x", hash), "Samples": samples,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("fixture", string(data))
+}

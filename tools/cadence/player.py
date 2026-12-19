@@ -10,17 +10,6 @@ work.mkdir(parents=True,exist_ok=True)
 subprocess.run([sys.executable,str(here/"watch.py"),str(shared),str(work)],check=True)
 mf=work/"mf_windows.go"
 src=mf.read_text(encoding="utf-8").replace("e.pausedSeek.transferred(pts)","MotionVideoPTS=100*pts; e.pausedSeek.transferred(pts)")+"\nvar MotionVideoPTS int64\n"
-# Observe existing Media Foundation calls in the UI thread. No extra queries.
-assert src.count('fresh := tick == 0')==1
-assert src.count('changed = e.captureFrame()')==1
-src=src.replace('fresh := tick == 0', 'MotionTick++; MotionTickCode=uint32(tick); MotionTickPTS=pts; MotionCaptured=false;fresh := tick == 0')
-src=src.replace('changed = e.captureFrame()', 'changed = e.captureFrame(); MotionCaptured=changed')
-src+="""
-var MotionTick int
-var MotionTickCode uint32
-var MotionTickPTS int64
-var MotionCaptured bool
-"""
 mf.write_text(src,encoding="utf-8")
 s=(here/"main_windows.go").read_text(encoding="utf-8")
 s=s.replace('"github.com/sh4869221b/niconico-mygo-shared/danmaku"','"testing"\n "sort"')
@@ -32,6 +21,20 @@ s=s.replace('list = append(list, row{body, at, commands})','''if (mode=="S" || m
     }
     list = append(list, row{body, at, commands})''')
 assert 'mode=="S"' in s
+# T starts the same 256/250/39 mixed wave as BenchmarkMixedBurst,
+# with the two ordinary coloured tracking labels from the movie fixture.
+s=s.replace('list := []row{{"ABC", 1000, []string{"#39c17f"}}, {"ABC", 5000, []string{"#39c17f"}}}', '''list := []row{{"ABC", 1000, []string{"#39c17f"}}, {"ABC", 5000, []string{"#39c17f"}}}
+if mode=="T" {
+ for i:=0;i<256+250+39;i++ {
+  at:=int64(1200)
+  if i>=256{at=3100}
+  var commands []string
+  if i>=256+250{commands=[]string{[]string{"ue","shita"}[i%2]}}
+  list=append(list,row{fmt.Sprintf("弾幕 %05d A",i),at,commands})
+ }
+}''')
+s=s.replace('case "M":','case "T":step,burst=8001,0; case "M":')
+assert 'i<256+250+39' in s and 'step,burst=8001' in s
 s=s.replace('func main() {','func TestMain(_ *testing.M) {')
 s=s.replace('func rows(mode string) []danmaku.Cue {','func rows(mode string) []timedComment {')
 s=s[:s.index('return danmaku.Cues(list')] + ''' result:=make([]timedComment,0,len(list))
@@ -94,12 +97,22 @@ s=s.replace("Stage int;", "Stage int; DisplayDelay,NowLag int64;").replace("Stag
 assert "DisplayDelay:int64(ui.DisplayDelay)" in s
 s=s.replace("Stage int;", "Stage int; GlyphCapacity int;").replace("last.Glyphs = n","last.Glyphs = n; last.GlyphCapacity = ui.GlyphCapacity")
 assert "last.GlyphCapacity = " in s
-s=s.replace("Stage int;", "Stage int; Tick int; TickCode uint32; TickPTS int64; Captured bool;")
-s=s.replace("Stage:stage,", "Stage:stage,Tick:video.MotionTick,TickCode:video.MotionTickCode,TickPTS:video.MotionTickPTS,Captured:video.MotionCaptured,")
-assert 'Captured:video.MotionCaptured' in s
 dest=work/'player_test.go'
 dest.write_text(s,encoding='utf-8')
 overlay=work/'overlay.json'
 repl=json.loads(overlay.read_text(encoding="utf-8"))
 repl['Replace'][str(copy/'shared_player_test.go')]=str(dest)
 overlay.write_text(json.dumps(repl))
+
+# Also stage a frame-by-frame comparison without the timing instrumentation.
+pure=(here/"entry.go.in").read_text(encoding="utf-8")
+pure=pure.replace("// INPUT",s[s.index("type row struct"):s.index("type point struct")])
+view=setup[:setup.index("change:=")]
+if app=="n":
+    view+='if !pp.setRate(float64(rate)){t.Fatal(pp.rateNotice)}'
+else:
+    view+='n.setPlaybackRate(float64(rate)); if n.playbackRateNotice!="" {t.Fatal(n.playbackRateNotice)}'
+pure=pure.replace("// SETUP",view)
+probe=work/'entry_test.go'
+probe.write_text(pure,encoding='utf-8')
+(work/'entry-overlay.json').write_text(json.dumps({"Replace":{str(copy/'shared_entry_test.go'):str(probe)}}))
