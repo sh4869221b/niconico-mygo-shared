@@ -30,7 +30,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Feed both D3D11 upload modes exactly the same player scenes
+      - name: Check subpixel invalidation and compare partial redraws for both views
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -51,7 +51,7 @@ jobs:
             if ($LASTEXITCODE) {throw 'Missing baseline'}
             python "$harness/prepare-atlas.py" $src
             if ($LASTEXITCODE) {throw 'Preview failed'}
-            python "$harness/compare-atlas.py" $app $local $src $dir
+            python "$harness/compare-damage.py" $app $local $src $dir
             if ($LASTEXITCODE) {throw 'Cannot create instrumentation'}
             Push-Location $local
             $modfile = Join-Path $dir player.mod
@@ -62,7 +62,7 @@ jobs:
             $tags = 'mygo_danmaku_render'
             if ($app -eq 'n') {$tags += ',mygo_noinspector'}
             go test -timeout=22m -mod=readonly -buildvcs=false -vet=off -v -tags $tags "-modfile=$modfile" -overlay "$dir/paired.json" -count=1 -run '^TestMixedReleaseEntry$' .
-            if ($LASTEXITCODE) {throw 'D3D11 comparison failed'}
+            if ($LASTEXITCODE) {throw 'Partial redraw comparison failed'}
             if ((git status --porcelain)) {throw 'Unexpected consumer change'}
             Pop-Location
           }
