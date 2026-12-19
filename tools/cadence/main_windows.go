@@ -35,6 +35,8 @@ func rows(mode string) []danmaku.Cue {
 		step, burst = 10, 1500
 	case "R":
 		step, burst = 10, 1500
+	case "J":
+		step, burst = 200, 160
 	case "W":
 		step, burst = 200, 640
 	case "F":
@@ -56,6 +58,11 @@ func rows(mode string) []danmaku.Cue {
 		}
 		if i%7 == 1 {
 			body = fmt.Sprintf("テスト %04d 歌詞　🎵", i)
+		}
+		if mode == "J" && i >= 8000/step {
+			at = 2100
+			commands = []string{[]string{"ue", "shita"}[i%2]}
+			body = strings.Repeat("花月雪星", 25)
 		}
 		if mode == "W" && i >= 8000/step {
 			at = 2100
