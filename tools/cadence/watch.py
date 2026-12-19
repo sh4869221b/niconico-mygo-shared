@@ -68,4 +68,19 @@ func (h *Context) MotionRequest()(time.Duration,float32) {
  return at.Sub(c.now),rt.host.refreshRate()
 }
 ''')
+video="mygo/ui/video/mf_windows.go"
+src=(base/video).read_text(encoding="utf-8")
+token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"
+assert src.count(token)==1
+put(video,src.replace(token,token+"""
+ MotionRate=callGetDouble(e.engine,23)
+ MotionDefaultRate=callGetDouble(e.engine,21)
+ MotionPaused=call(e.engine,engineIsPaused)!=0
+ MotionReady=call(e.engine,engineGetReadyState)
+ MotionSeeking=call(e.engine,engineIsSeeking)!=0
+ """)+"""
+var MotionRate,MotionDefaultRate float64
+var MotionPaused,MotionSeeking bool
+var MotionReady uintptr
+""")
 (out/'overlay.json').write_text(json.dumps({"Replace":over}))

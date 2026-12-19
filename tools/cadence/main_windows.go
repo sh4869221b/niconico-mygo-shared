@@ -59,16 +59,19 @@ func rows(mode string) []danmaku.Cue {
 }
 
 type point struct {
-	CallingQPC, ReturnQPC, Freq     int64
-	Start, Requested, Built, Submit int64
-	Hz, Width, LabelWidth, X, Glyph float32
-	Media, PTS                      int64
-	Rate                            float64
-	Buffer                          bool
-	Count, Glyphs                   int
-	Last, Shown, Refresh, Sync      uint32
-	QPC                             int64
-	CountHR, StatsHR                uint32
+	NativeRate, DefaultRate          float64
+	NativePaused, Seeking, Preparing bool
+	NativeReady                      uintptr
+	CallingQPC, ReturnQPC, Freq      int64
+	Start, Requested, Built, Submit  int64
+	Hz, Width, LabelWidth, X, Glyph  float32
+	Media, PTS                       int64
+	Rate                             float64
+	Buffer                           bool
+	Count, Glyphs                    int
+	Last, Shown, Refresh, Sync       uint32
+	QPC                              int64
+	CountHR, StatsHR                 uint32
 }
 
 var sysClock = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryPerformanceCounter")
@@ -85,7 +88,8 @@ func main() {
 		os.Stdin.Read(signal[:])
 	}
 	frequency := counter(freq)
-	rate, err := strconv.Atoi(os.Args[2])
+	rate, err := strconv.ParseFloat(os.Args[2], 64)
+	mode := os.Args[4]
 	if err != nil {
 		panic(err)
 	}
@@ -112,6 +116,9 @@ func main() {
 		}
 		active = stream
 		stream.SetVolume(0)
+		if mode != "direct" && mode != "playing" {
+			stream.PrepareStart(0)
+		}
 		var overlay danmaku.Overlay
 		var lastPTS int64 = -1
 		video.SetMeasure58Trace(func(event map[string]any) {
@@ -158,11 +165,17 @@ func main() {
 			if !stream.Ready() {
 				return
 			}
-			if !initialized {
+			if !initialized && ((mode == "direct" || mode == "pref") ||
+				((mode == "playing" || mode == "later" || mode == "both") && stream.Position() >= 750*time.Millisecond) ||
+				(mode == "after" && !stream.Preparing())) {
+
 				if err := stream.TrySetRate(float64(rate)); err != nil {
 					fail = err
 					stop()
 					return
+				}
+				if mode == "pref" || mode == "both" {
+					stream.SetRate(rate)
 				}
 				initialized = true
 			}
@@ -171,7 +184,7 @@ func main() {
 			p := stream.Position()
 			ms := p.Milliseconds()
 			delay, hz := c.MotionRequest()
-			records = append(records, point{Start: start, Requested: int64(delay), Hz: hz, Width: r.W, Media: int64(p), PTS: lastPTS, Rate: stream.Rate(), Buffer: stream.Buffering(), Glyph: -10000, X: -10000})
+			records = append(records, point{NativeRate: video.MotionRate, DefaultRate: video.MotionDefaultRate, NativePaused: video.MotionPaused, Seeking: video.MotionSeeking, NativeReady: video.MotionReady, Preparing: stream.Preparing(), Start: start, Requested: int64(delay), Hz: hz, Width: r.W, Media: int64(p), PTS: lastPTS, Rate: stream.Rate(), Buffer: stream.Buffering(), Glyph: -10000, X: -10000})
 			last = &records[len(records)-1]
 			overlay.Draw(c, r, cues, ms, nil)
 			last.Count = len(overlay.Active)
@@ -189,11 +202,11 @@ func main() {
 					overlay.PrepareFrame(r, p.Scale(), cues, ms, now, rev, nil)
 				}
 			})
-			if p >= 6*time.Second || len(records) > 1800 {
+			if p >= 4500*time.Millisecond || len(records) > 1800 {
 				stop()
 			}
 		})})
-		time.AfterFunc(13*time.Second, func() { mygo.RunOnMain(stop) })
+		time.AfterFunc(8*time.Second, func() { mygo.RunOnMain(stop) })
 	})
 	if e := mygo.App.Run(); e != nil {
 		fail = e
