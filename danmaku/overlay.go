@@ -81,7 +81,9 @@ func (d *Overlay) InvalidateLayout() {
 // Refilter discards placement, including priority reservations, but keeps
 // live layouts indexed by their original row in the same source video.
 func (d *Overlay) Refilter() {
-	d.placement = placement{}
+	// The numeric slots contain no text or layouts. Reuse their storage
+	// but force restart to clear and reindex even a same-length filter.
+	d.placement = placement{boxes: d.placement.boxes[:0]}
 	d.RebuildActive()
 }
 

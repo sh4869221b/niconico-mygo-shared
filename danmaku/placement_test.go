@@ -281,6 +281,37 @@ func TestDanmakuIndexAfterSeek(t *testing.T) {
 	}
 }
 
+// The index must discard distant rows without losing earlier live
+// labels when it advances or reconstructs an unvisited region.
+func TestScrollIndexWindow(t *testing.T) {
+	items := make([]plannedComment, 4*placementHistory)
+	for i := range items {
+		at := int64(i * 40)
+		items[i] = plannedComment{Box: Box{
+			Start: at, End: at + ScrollLifetime,
+			Width: float32(16 + i*89%1300), Height: float32(12 + i*13%50),
+		}}
+		if i%7 == 0 {
+			items[i].position = Bottom
+			items[i].End = at + FixedLifetime
+		}
+	}
+	want := individualPositions(640, 360, items)
+	d, cues := measuredOverlay(640, 360, items)
+	for i, cue := range cues {
+		got := d.placeCue(cues, i, d.MeasureCue(cue), nil)
+		if got != want[i].Box {
+			t.Fatalf("row %d: indexed %+v, individual %+v", i, got, want[i].Box)
+		}
+		for j, s := range d.placement.moving {
+			const limit = 2*placementHistory + 100
+			if len(s.clearAt) > limit || len(s.released) > limit+1 {
+				t.Fatalf("row %d, index %d: %d clearance and %d coverage buckets for at most 100 simultaneous rows", i, j, len(s.clearAt), len(s.released))
+			}
+		}
+	}
+}
+
 // Check coverage size rather than wall clock. Include nearby starts,
 // where some earlier widths are clear but others still block the path.
 func TestDanmakuFullBurstPlacement(t *testing.T) {

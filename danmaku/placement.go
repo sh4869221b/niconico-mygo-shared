@@ -1,9 +1,6 @@
 package danmaku
 
-import (
-	"cmp"
-	"slices"
-)
+import "slices"
 
 // A slot belongs to an index in the current, filtered entrance order.
 // A fixed caption may be positioned ahead of its turn to paint.
@@ -132,9 +129,7 @@ func (p *placement) restart(cues []Cue, ms int64, resized bool) int {
 			}
 		}
 	}
-	first, _ := slices.BinarySearchFunc(cues, ms-ScrollLifetime+1, func(c Cue, t int64) int {
-		return cmp.Compare(c.Start, t)
-	})
+	first := firstEntrance(cues, ms-ScrollLifetime+1)
 	for first < len(cues) && cues[first].End <= ms {
 		first++
 	}
@@ -272,16 +267,18 @@ func (c plannedComment) sideGaps(b plannedComment, width float32) (float32, floa
 
 // Between two consecutive edges the number of overlapping labels is
 // constant. Optional edges only enforce the preferred horizontal gap.
+// Even counting both constraints, at most 2 * 65536 contributions
+// can coincide because every cue has a unique uint16 source row.
 type overlapEdge struct {
 	Y            float32
-	delta, extra int
+	delta, extra int32
 }
 
 // Keep room for the outline if possible, then retry without margins.
 func (p *placement) chooseY(h, height float32) float32 {
 	limit := height - h
 	for _, gap := range [...]float32{2 * max(1, height/280), 0} {
-		y, depth := float32(0), 0
+		y, depth := float32(0), int32(0)
 		for _, e := range p.edges {
 			if gap == 0 && e.delta == 0 {
 				continue
@@ -309,7 +306,7 @@ func (p *placement) chooseY(h, height float32) float32 {
 // Sweep those two sets of events together, keeping the first minimum.
 func (p *placement) leastOverlap(h, limit float32) float32 {
 	var prev, best float32
-	var slope int
+	var slope int32
 	var cost, lowest float64 // relative to cost at zero
 	edges := p.edges
 	for top, bottom := 0, 0; top < len(edges); {

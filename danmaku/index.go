@@ -31,7 +31,7 @@ func (c plannedComment) reservation(cues []Cue, i int, height float32) verticalB
 // bands need no internal boundary, even when they belong to different cues.
 type coverage []overlapEdge
 
-func (b *coverage) change(y float32, delta int) {
+func (b *coverage) change(y float32, delta int32) {
 	k, found := slices.BinarySearchFunc(*b, y, func(e overlapEdge, y float32) int { return cmp.Compare(e.Y, y) })
 	if !found {
 		*b = slices.Insert(*b, k, overlapEdge{Y: y, delta: delta})
@@ -43,7 +43,7 @@ func (b *coverage) change(y float32, delta int) {
 	}
 }
 
-func (b *coverage) add(c verticalBand, delta int) {
+func (b *coverage) add(c verticalBand, delta int32) {
 	b.change(c.top, delta)
 	b.change(c.bottom, -delta)
 }
@@ -90,10 +90,21 @@ func (b Box) clearance(width, margin float32) int64 {
 // suffix index once, when their right edge clears the entrance. Query the
 // suffix that the new width can catch. The two sets are disjoint.
 type scrollIndex struct {
+	base     int // all other indices are relative to this entrance
 	next     int
 	entering coverage
-	clearAt  [][]int
+	clearAt  []clearanceBucket
 	released []coverage // Fenwick tree in reverse entrance order
+}
+
+// Each label clears the entrance once. Link labels that clear on the
+// same entrance using their own slots instead of allocating a slice per
+// event. Use one-based links so zero is the empty list.
+type clearanceBucket struct{ head, next int }
+
+func firstEntrance(cues []Cue, at int64) int {
+	k, _ := slices.BinarySearchFunc(cues, at, func(c Cue, t int64) int { return cmp.Compare(c.Start, t) })
+	return k
 }
 
 func (s *scrollIndex) release(k int, b verticalBand) {
@@ -104,39 +115,49 @@ func (s *scrollIndex) release(k int, b verticalBand) {
 
 func (s *scrollIndex) collect(p *placement, cues []Cue, i int, width, margin float32, optional bool) {
 	c := p.boxes[i]
-	lowerBound := func(t int64) int {
-		k, _ := slices.BinarySearchFunc(cues, t, func(c Cue, t int64) int { return cmp.Compare(c.Start, t) })
-		return k
+	// Rebuild from live predecessors on a backward seek or when leaving
+	// this window. Cover at least a lifetime ahead, even in a dense burst,
+	// so a forward pass never has to replay the same predecessor twice.
+	if i < s.base+s.next || i >= s.base+len(s.clearAt) {
+		base := firstEntrance(cues, c.Start-ScrollLifetime+1)
+		// Reserve space for a typical interval (survivors plus new
+		// entrances). Dense intervals also need a full lifetime after
+		// the cut, even if the first survivor started well before it.
+		end := min(len(cues), i+2*placementHistory)
+		until := max(c.Start, p.cut) + ScrollLifetime
+		if end < len(cues) && cues[end].Start < until {
+			end = firstEntrance(cues, until)
+		}
+		*s = scrollIndex{base: base, clearAt: make([]clearanceBucket, end-base), released: make([]coverage, end-base+1)}
 	}
-	// Positions survive a seek. When entering a previously unvisited
-	// earlier region, reconstruct the index from its live predecessors.
-	if s.released == nil || i < s.next {
-		*s = scrollIndex{next: lowerBound(c.Start - ScrollLifetime + 1), clearAt: make([][]int, len(cues)), released: make([]coverage, len(cues)+1)}
-	}
+	cues = cues[s.base : s.base+len(s.clearAt)]
+	boxes := p.boxes[s.base:]
+	i -= s.base
 	for s.next < i {
 		k := s.next
-		b := p.boxes[k]
+		b := boxes[k]
 		if b.position == Scroll && b.End > c.Start && b.Width > 0 && b.Height > 0 {
 			at := b.Start + b.clearance(width, margin)
 			if at <= c.Start {
 				s.release(k, b.band)
 			} else {
 				s.entering.add(b.band, 1)
-				if j := lowerBound(at); j < len(cues) {
-					s.clearAt[j] = append(s.clearAt[j], k)
+				if j := firstEntrance(cues, at); j < len(cues) {
+					s.clearAt[k].next = s.clearAt[j].head
+					s.clearAt[j].head = k + 1
 				}
 			}
 		}
 		s.next++
-		for _, j := range s.clearAt[s.next] {
-			prev := p.boxes[j].band
+		for link := s.clearAt[s.next].head; link != 0; link = s.clearAt[link-1].next {
+			j := link - 1
+			prev := boxes[j].band
 			s.entering.add(prev, -1)
 			s.release(j, prev)
 		}
-		s.clearAt[s.next] = nil
 	}
 	p.include(s.entering, optional)
-	first := lowerBound(c.Start - c.clearance(width, margin) + 1)
+	first := firstEntrance(cues, c.Start-c.clearance(width, margin)+1)
 	for j := len(cues) - first; j > 0; j -= j & -j {
 		p.include(s.released[j], optional)
 	}
