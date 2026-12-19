@@ -45,7 +45,7 @@ jobs:
               $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
               $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
               git worktree add --detach $src $entry
-              if ($LASTEXITCODE -or (git -C $src rev-parse HEAD) -ne '683b60690f7e1600faccb1fa3ec99dc32e5b8065') {throw 'Cannot stage reference'}
+              if ($LASTEXITCODE -or (git -C $src rev-parse HEAD) -ne '87265aeb52691b419bd876bfdb56a9b4396b8f7f') {throw 'Cannot stage reference'}
               python "$harness/player.py" $app $local $src $dir
               if ($LASTEXITCODE) {throw 'Trace setup failed'}
               Push-Location $local
