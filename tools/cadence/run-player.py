@@ -7,7 +7,7 @@ player,app,ref,platform=sys.argv[1:5]
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
-    records={z['Last']:z for z in frames if z['Last']and z['CountHR']==0 and z['Submit']>z['Start'] and 1300e6<=z['Media']<3450e6 and z['Glyph']>-1000}
+    records={z['Last']:z for z in frames if z['Last']and z['CountHR']==0 and z['Submit']>=z['Start'] and 1300e6<=z['Media']<3450e6 and z['Glyph']>-1000}
     hits=[(e,records[e[3]]) for e in events if e[3] in records and e[0]>0]
     bounds=[(e[2]-e[0])/1e6 for e,_ in hits]
     delay=[(e[2]-z['Submit'])/1e6 for e,z in hits]
@@ -19,13 +19,13 @@ def observed(frames,events):
             ticks.append(f[4]-e[4])
         if max(e[2]-e[0],f[2]-f[0])>3e6:continue
         pairs.append(((f[2]-e[2])/1e6,(y['Media']-x['Media'])/1e6,x['Glyph']-y['Glyph'],(y['PTS']-x['PTS'])/1e6,(y['Submit']-x['Submit'])/1e6,x['X']-y['X'],y['OverlayMS']-x['OverlayMS'],(f[2]-y['Start'])/1e6))
-    return {'observations':len(events),'attempts':events[-1][-1],'submissions':len(records),'matched':len(hits),'idStart':events[0][3],'idEnd':events[-1][3],'pollWidth':dist(bounds),'lag':dist(delay),'negative':sum(v<0 for v in delay),'ticks':dist(ticks),'pairs':len(pairs),'observed':[dist(x) for x in zip(*pairs)],'constant':[sum(z[k]==0 for z in pairs)for k in (2,3,6)],'first':events[6:8]}
+    return {'missing':len(set(records)-{e[3]for e in events}),'observations':len(events),'attempts':events[-1][-1],'submissions':len(records),'matched':len(hits),'idStart':events[0][3],'idEnd':events[-1][3],'pollWidth':dist(bounds),'lag':dist(delay),'negative':sum(v<0 for v in delay),'ticks':dist(ticks),'pairs':len(pairs),'observed':[dist(x) for x in zip(*pairs)],'constant':[sum(z[k]==0 for z in pairs)for k in (2,3,6)],'first':events[6:8]}
 
 def run(fps,rate,mode,variant,method):
     name=f"{app}-{ref}-{fps}-{rate}-{mode}-{variant}-{method}"
     exe=[player,str(Path(__file__).resolve().parent/(str(fps)+".mp4")),str(rate),mode,variant]
     try:
-        r=subprocess.run(exe,env={**os.environ,'SPEED_METHOD':method,'DXGI_OBSERVE':'1' if variant=='watch' else '0'},capture_output=True,timeout=20)
+        r=subprocess.run(exe,env={**os.environ,'SPEED_METHOD':method,'DXGI_OBSERVE':'1' if variant.startswith('watch') else '0'},capture_output=True,timeout=20)
         if r.stderr:print("warning",name,r.returncode,r.stderr.decode("utf-8","replace")[:1200],flush=True)
         data=json.loads(r.stdout)
         frames=data["frames"]
@@ -57,9 +57,14 @@ def run(fps,rate,mode,variant,method):
     except Exception as e:
         print("error",name,str(e),flush=True)
         return False
-for fps in (30,60):
-    for mode in ("L","H"):
-        for method in (("standard","queue","immediate") if fps==30 else ("immediate","queue","standard")):
-            if not run(fps,2,mode,"watch",method):sys.exit(2)
-for method in ("standard","queue","immediate"):
-    run(60,1,"L","watch",method)
+for cycle in range(3):
+    for fps in (30,60):
+        for mode in ("L","H"):
+            methods=["standard","pending","early"]
+            if fps==60:methods.reverse()
+            for method in methods[cycle:]+methods[:cycle]:
+                if not run(fps,2,mode,"watch"+str(cycle),method):sys.exit(2)
+    if cycle==0:
+        for method in ("standard","pending","early"):
+            for mode in ("L","H"):
+                if not run(30,1,mode,"watch"+str(cycle),method):sys.exit(2)

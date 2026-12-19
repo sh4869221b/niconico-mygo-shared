@@ -14,9 +14,8 @@ def put(name,text):
 gpu="mygo/internal/gpu/d3d11/d3d11.go"
 src=(base/gpu).read_text(encoding='utf-8')
 src=src.replace("drawn, err := r.drawFrame(s)","DrawBegin=time.Now(); drawn,err:=r.drawFrame(s); DrawEnd=time.Now()")
-src=src.replace("call(r.swapChain2, scSetMaxLatency, 1)",'cap:=uintptr(1); if Policy=="queue"{cap=2};call(r.swapChain2,scSetMaxLatency,cap)')
-src=src.replace("if err := r.present(sync);", 'if Policy=="immediate" && r.startImage==0 {sync=0};if err := r.present(sync);')
-src=src.replace("if err := r.present(1);", 'sync:=uintptr(1);if Policy=="immediate" && r.startImage==0 {sync=0};if err := r.present(sync);')
+src=src.replace('r.awaitDisplay(period/2, 2*period)','if Policy=="early" && r.lat.handle!=0&&r.startImage==0 {r.awaitDisplay(period/2,period);return};r.awaitDisplay(period/2, 2*period)')
+src=src.replace("if err := r.present(1);", 'sync:=uintptr(1);if Policy=="pending" && r.startImage==0 && r.lat.handle!=0 && !r.uncapped && !r.resizing {sync=0};if err := r.present(sync);')
 tag="r.held = r.ctx1 != 0 && uint32(hr) != dxgiStatusOccluded"
 assert src.count(tag)==1
 src=src.replace("hr := presentCall(r.swapChain, sync, flags, params)","""if MotionCalling!=nil{MotionCalling()}
