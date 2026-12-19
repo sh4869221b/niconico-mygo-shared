@@ -26,17 +26,18 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Compare glyph pass retries and bounded atlas sizing over moving trajectories
+      - name: Test the usual fast path and three first-pass reuse implementations
         shell: pwsh
         env:
           GOMAXPROCS: "2"
+          ROUNDCOUNT: "16"
           CASES: "five:1500@960,five:80@960,five:160@960,five:640@960,five:1500@1280,five:1500@1920,noblank:1500@960,ascii:1500@960,oneof:1500@960,still:1500@960,mix:1500@960,mix:1500@1280,mix:1500@1920,one:25@960,one:160@960,distinct:640@960,half:640@960,wave:640@960,vary:520@960,lyrics:320@960,spaces:640@960,fixed:1500@960,moviefive:1500@960,slots:1500@960"
         run: |
           $ErrorActionPreference = 'Stop'
           $harness = Join-Path $PWD 'tools/cadence'
           $dir = Join-Path $env:RUNNER_TEMP 'variants'
           $src = Join-Path $env:RUNNER_TEMP 'shared'
-          git worktree add --detach $src 2c34bf75ebd9530199fa1eec91fe346d9179dd4d
+          git worktree add --detach $src 39438483d26e52157a13d361cc150f36009cc6cf
           if ($LASTEXITCODE) { throw 'Missing candidate' }
-          python "$harness/pressure-variants.py" $src $dir
+          python "$harness/pressure-lookup.py" $src $dir
           if ($LASTEXITCODE) { throw 'Overlay replay failed' }
