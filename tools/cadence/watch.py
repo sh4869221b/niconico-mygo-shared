@@ -13,7 +13,7 @@ def put(name,text):
 # observed display refresh. Reject incomplete data in the report.
 gpu="mygo/internal/gpu/d3d11/d3d11.go"
 src=(base/gpu).read_text(encoding='utf-8')
-src=src.replace("drawn, err := r.drawFrame(s)","MotionBatches=[8]int{}; MotionWarp=r.warp; DrawBegin=time.Now(); drawn,err:=r.drawFrame(s); DrawEnd=time.Now()")
+src=src.replace("drawn, err := r.drawFrame(s)","MotionBatches=[12]int{}; MotionWarp=r.warp; DrawBegin=time.Now(); drawn,err:=r.drawFrame(s); DrawEnd=time.Now()")
 tag="wantVS, want, wantBlend := r.pipeline(bt)"
 assert src.count(tag)==1
 src=src.replace(tag,tag+"""
@@ -23,6 +23,12 @@ src=src.replace(tag,tag+"""
     if cl&(16|32)!=0 {
      MotionBatches[6]++
      if cl==48 {MotionBatches[3]+=int(bt.Count)}
+     switch cl {
+     case 50: MotionBatches[8]+=int(bt.Count)
+     case 112:MotionBatches[9]+=int(bt.Count)
+     case 114:MotionBatches[10]+=int(bt.Count)
+     default:if cl&^uint32(114)!=0 {MotionBatches[11]+=int(bt.Count)}
+     }
      if cl&64!=0 {MotionBatches[4]+=int(bt.Count)}
      MotionBatches[7]=max(MotionBatches[7],int(bt.Count))
     }
@@ -36,18 +42,35 @@ src=src.replace(tag,tag+"""
 builder="mygo/internal/gpu/gpu.go"
 plan=(base/builder).read_text(encoding='utf-8')
 assert plan.count("fits := area <= joinArea")==1
-plan=plan.replace("fits := area <= joinArea","""fits := area <= joinArea
- if bt.Classes()&(1<<ClassGlyph|1<<ClassSubpixel)!=0 && area>BatchLimit{fits=false}
- """)
+tag="if j := last.Classes() | bt.Classes(); j != 1<<last.Class {"
+assert plan.count(tag)==1
+plan=plan.replace(tag,"""if isolateGlyph && ((last.Classes()&^uint32(48)==0)!=(bt.Classes()&^uint32(48)==0)) {
+    b.joinSmall=fits
+    return
+ }
+ """+tag)
 put(builder,plan)
 put("mygo/internal/gpu/batch_windows.go", """package gpu
 import "os"
-var BatchLimit=float32(joinArea)
-func init() {
- switch os.Getenv("SPEED_METHOD") {
- case "split": BatchLimit=0
- case "tight": BatchLimit=4096
+var isolateGlyph=os.Getenv("SPEED_METHOD")=="isolate"
+""")
+put("mygo/internal/gpu/d3d11/probe_windows.go", """package d3d11
+import "os"
+// Diagnostic only: use the existing unmodified class sources and add
+// specialization before the full fallback without changing the path for
+// single classes. Keep compiler startup out of the measured scene.
+func init(){
+ method:=os.Getenv("SPEED_METHOD")
+ if method!="standard"&&method!="compact"&&method!="isolate"{return}
+ n:=len(classShaders)-1
+ if classShaders[n].classes!=126 {panic("shader order")}
+ next:=append([]classShader(nil),classShaders[:n]...)
+ for _,class:=range []uint32{48,50,112,114} {
+   v,p,err:=compileClass(class)
+   if err!=nil {panic(err)}
+   next=append(next,classShader{class,v,p})
  }
+ if method!="standard"{classShaders=append(next,classShaders[n])}
 }
 """)
 tag="r.held = r.ctx1 != 0 && uint32(hr) != dxgiStatusOccluded"
@@ -69,7 +92,7 @@ put(gpu,src.replace(tag,tag+'''
    observeSwap(r.swapChain)
  }
 ''')+'''
-var MotionBatches [8]int
+var MotionBatches [12]int
 var MotionWarp bool
 var DrawBegin,DrawEnd time.Time
 var PSync uint32
@@ -109,7 +132,7 @@ import (
   "time"
   "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
 )
-func Batches()[8]int{return d3d11.MotionBatches}
+func Batches()[12]int{return d3d11.MotionBatches}
 func CompletedTimes()[][3]int64{return d3d11.MotionTimes}
 func SoftwareRenderer()bool{return d3d11.MotionWarp}
 func Timing(t time.Time)(int64,int64){return d3d11.DrawBegin.Sub(t).Nanoseconds(),d3d11.DrawEnd.Sub(t).Nanoseconds()}

@@ -85,7 +85,7 @@ def run(fps,rate,mode,variant,method):
         print("error",name,str(e),flush=True)
         return False
 for cycle in range(3):
-    for mode in ("L","P","M","H","R"):
-        methods=["standard","tight","split"]
+    for mode in ("L","M","H","R"):
+        methods=["standard","compact","isolate"]
         for method in methods[cycle:]+methods[:cycle]:
             if not run(60,2,mode,"watch"+str(cycle),method):sys.exit(2)
