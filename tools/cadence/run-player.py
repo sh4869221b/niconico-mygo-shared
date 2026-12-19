@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==2 and [t[1] for t in targets]==['v0.2.0','a6f782a7f9764babba36210fe1ca9df99e6b40b0']
+assert len(targets)==2 and [t[1] for t in targets]==['v0.2.3','v0.2.4']
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -20,6 +20,7 @@ def observed(frames,events):
     pairs=[]
     motion=[]
     deltas=[]
+    boundsAll=[]
     ticks=[]
     excluded=dict(gap=0,back=0,uncertain=0)
     for (e,x),(f,y) in zip(hits,hits[1:]):
@@ -31,6 +32,13 @@ def observed(frames,events):
             continue
         if f[4]>e[4]>0:
             ticks.append(f[4]-e[4])
+        # Bound observation intervals separately for every adjacent ID.
+        # A large uncertainty can still establish glyph movement but not timing.
+        boundsAll.append([round(v,4) for v in (
+            e[3],f[3],x['OverlayMS'],y['OverlayMS'],(f[0]-e[2])/1e6,(f[2]-e[0])/1e6,
+            (e[2]-e[0])/1e6,(f[2]-f[0])/1e6,x["Glyph"]-y["Glyph"],x["X"]-y["X"],
+            (y["Media"]-x["Media"])/1e6,(y["PTS"]-x["PTS"])/1e6,
+            (y['Start']-x['Start'])/1e6,(y['Submit']-x['Submit'])/1e6,x['Requested']/1e6)])
         if max(e[2]-e[0],f[2]-f[0])>3e6:
             excluded['uncertain']+=1
             continue
@@ -43,7 +51,7 @@ def observed(frames,events):
         motion.append([abs(captions-speed*delta),abs(dx-captions*expected),abs(actual-dx),abs(actual-speed*delta*expected)])
         deltas.append([round(v,4) for v in (delta,(y["Media"]-x["Media"])/1e6,captions,dx,actual,(y["PTS"]-x["PTS"])/1e6,(y["Submit"]-x["Submit"])/1e6,(y["Start"]-x["Start"])/1e6,expected,(x["Requested"])/1e6,max(e[2]-e[0],f[2]-f[0])/1e6,x["OverlayMS"],x["DisplayDelay"]/1e6,y["DisplayDelay"]/1e6,x["NowLag"]/1e6,y["NowLag"]/1e6)])
         pairs.append(((f[2]-e[2])/1e6,(y['Media']-x['Media'])/1e6,x['Glyph']-y['Glyph'],(y['PTS']-x['PTS'])/1e6,(y['Submit']-x['Submit'])/1e6,x['X']-y['X'],y['OverlayMS']-x['OverlayMS'],(f[2]-y['Start'])/1e6))
-    return {'excluded':excluded,'ambiguous':ambiguous,'deltas':deltas,'errors':[dist(x)for x in zip(*motion)],'missing':len(set(records)-{e[3]for e in events}),'observations':len(events),'attempts':events[-1][-1],'submissions':len(records),'matched':len(hits),'idStart':events[0][3],'idEnd':events[-1][3],'pollWidth':dist(bounds),'lag':dist(delay),'negative':sum(v<0 for v in delay),'ticks':dist(ticks),'pairs':len(pairs),'observed':[dist(x) for x in zip(*pairs)],'constant':[sum(z[k]==0 for z in pairs)for k in (2,3,6)],'first':events[6:8]}
+    return {'boundsAll':boundsAll,'excluded':excluded,'ambiguous':ambiguous,'deltas':deltas,'errors':[dist(x)for x in zip(*motion)],'missing':len(set(records)-{e[3]for e in events}),'observations':len(events),'attempts':events[-1][-1],'submissions':len(records),'matched':len(hits),'idStart':events[0][3],'idEnd':events[-1][3],'pollWidth':dist(bounds),'lag':dist(delay),'negative':sum(v<0 for v in delay),'ticks':dist(ticks),'pairs':len(pairs),'observed':[dist(x) for x in zip(*pairs)],'constant':[sum(z[k]==0 for z in pairs)for k in (2,3,6)],'first':events[6:8]}
 
 def run(fps,rate,mode,variant,method):
     name=f"{app}-{ref}-{fps}-{rate}-{mode}-{variant}-{method}"
@@ -118,7 +126,7 @@ def run(fps,rate,mode,variant,method):
         if not frames or r.returncode!=0:return False
         if variant=="seek":
             if not all(k in stages for k in ("1","2","3","4","5")):return False
-            return ref=="v0.2.0" or abs(stages["4"][4]-2)<0.15 and abs(stages["5"][4]-1)<0.15
+            return abs(stages["4"][4]-2)<0.15 and abs(stages["5"][4]-1)<0.15
         return stats["frames"]>2 and abs(stages["1"][4]-rate)<0.15
     except Exception as e:
         print("error",name,str(e),flush=True)
@@ -126,18 +134,17 @@ def run(fps,rate,mode,variant,method):
 def compare(fps,rate,mode,variant,reverse,offset=0):
     global player,ref
     for player,ref in (targets[offset:]+targets[:offset])[::(-1 if reverse else 1)]:
-        # ARM64 before the fix can freeze at an accepted speed change.
-        # Only the 1x control there is a stable release baseline.
-        if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
         if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
 
-# Pair each released player with the same media and identical rows. "quiet"
-# skips the independent 1 ms DXGI sampler but retains the normal log at Present.
-for cycle in range(3):
+# Direct comparison on the Dec 19 release tags. Counterbalance order.
+for cycle in range(4 if platform=="X64" else 3):
     for i,(fps,kind) in enumerate((("30hd","L"),("60hd","L"),("30hd","H"),("60hd","H"),("60hd","S"))):
-        for ix,method in enumerate(("watch","quiet") if (cycle+i)%2==0 else ("quiet","watch")):
-            compare(fps,2,kind,method+str(cycle),(cycle+i+ix)%2==1)
-    for i,kind in enumerate(("L","H","S")):
+        methods=("watch",)
+        if fps=="60hd" and kind in ("L","H") and platform=="X64":
+            methods=("watch","quiet") if (cycle+i)%2==0 else ("quiet","watch")
+        for method in methods:
+            compare(fps,2,kind,method+str(cycle),(cycle+i+(method=="quiet"))%2==1)
+    for i,kind in enumerate(("L","H","W","S")):
         compare("60hd",1,kind,"watch"+str(cycle),(cycle+i)%2==1)
 for fps in ("30hd","60hd"):
     compare(fps,2,"L","seek",fps=="30hd")
