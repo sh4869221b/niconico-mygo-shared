@@ -1,6 +1,6 @@
 """Collect only synthetic clip measurements. No clock or presentation fallback."""
 import json,math,os,statistics as stats,sys,subprocess,pathlib,collections
-target,tag=sys.argv[1:3]
+if __name__=='__main__':target,tag=sys.argv[1:3]
 p=pathlib.Path(__file__).resolve().parent
 def pct(v,f):
     if not v:return None
@@ -51,7 +51,8 @@ def run(fps,mode,rate,repeat=1):
             samples=[(z['Start'],z['Media'],z['PTS'],z['X'],z['Glyph'],z['Requested'],z['Built'],z['Submit'],z['Last'],z['Shown'],z['Refresh']) for z in data if z["Media"]>500_000_000]
             print("trace",key,json.dumps(samples[:8],separators=(',',':')),flush=True)
     except Exception as e: print("unavailable",key,str(e),flush=True)
-for fps in (30,60):
+if __name__=='__main__':
+  for fps in (30,60):
     for mode in ("L","H"):
         for rate in (2,1):run(fps,mode,rate)
     run(fps,"X",2)

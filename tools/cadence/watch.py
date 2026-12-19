@@ -15,6 +15,8 @@ gpu="mygo/internal/gpu/d3d11/d3d11.go"
 src=(base/gpu).read_text(encoding='utf-8')
 tag="r.held = r.ctx1 != 0 && uint32(hr) != dxgiStatusOccluded"
 assert src.count(tag)==1
+src=src.replace("hr := presentCall(r.swapChain, sync, flags, params)","""if MotionCalling!=nil{MotionCalling()}
+ hr := presentCall(r.swapChain, sync, flags, params)""")
 put(gpu,src.replace(tag,tag+'''
  if MotionPresent != nil && uint32(hr)!=dxgiStatusOccluded {
    now:=time.Now()
@@ -28,6 +30,7 @@ put(gpu,src.replace(tag,tag+'''
    MotionPresent(now,count,s.present,s.refresh,s.sync,s.qpc,uint32(hc),uint32(hs))
  }
 ''')+'''
+var MotionCalling func()
 var MotionPresent func(time.Time,uint32,uint32,uint32,uint32,int64,uint32,uint32)
 ''')
 host="mygo/ui/window.go"
@@ -49,6 +52,7 @@ import (
   "time"
   "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
 )
+func MotionCalling(fn func()){d3d11.MotionCalling=fn}
 var MotionBuilt func(time.Time,float32,int)
 func ObserveMotion(fn func(time.Time,uint32,uint32,uint32,uint32,int64,uint32,uint32)){
  d3d11.MotionPresent=fn

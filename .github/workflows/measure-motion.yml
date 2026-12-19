@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 16
     steps:
@@ -29,6 +29,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $tool = Join-Path $env:RUNNER_TEMP 'PresentMon.exe'
+          Invoke-WebRequest 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe' -OutFile $tool
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $tool).Hash
+          if ($hash -ne '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a') { throw 'Unexpected PresentMon digest' }
           $harness = Join-Path $PWD 'tools/cadence'
           foreach ($entry in @('v0.2.0','558b9c9fe9e304a1d059927a0460ddcbec0addd3')) {
             $dir = Join-Path $env:RUNNER_TEMP $entry
@@ -41,6 +45,6 @@ jobs:
             go build -mod=readonly -buildvcs=false -overlay "$dir/overlay.json" -tags mygo_noinspector,mygo_nowebview,mygo_measure58 -o "$dir/measure.exe" "$harness/main_windows.go"
             if ($LASTEXITCODE) { throw 'Timing build failed' }
             Pop-Location
-            python "$harness/sample.py" "$dir/measure.exe" $entry
+            python "$harness/display.py" "$dir/measure.exe" $entry $tool
             if ($LASTEXITCODE) { throw 'Sampling failed' }
           }

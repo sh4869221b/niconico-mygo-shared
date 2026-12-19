@@ -9,7 +9,9 @@ import (
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui/video"
 	"os"
 	"strconv"
+	"syscall"
 	"time"
+	"unsafe"
 )
 
 type row struct {
@@ -57,6 +59,7 @@ func rows(mode string) []danmaku.Cue {
 }
 
 type point struct {
+	CallingQPC, ReturnQPC, Freq     int64
 	Start, Requested, Built, Submit int64
 	Hz, Width, LabelWidth, X, Glyph float32
 	Media, PTS                      int64
@@ -68,7 +71,20 @@ type point struct {
 	CountHR, StatsHR                uint32
 }
 
+var sysClock = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryPerformanceCounter")
+var freq = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryPerformanceFrequency")
+
+func counter(proc *syscall.LazyProc) int64 {
+	var result int64
+	proc.Call(uintptr(unsafe.Pointer(&result)))
+	return result
+}
 func main() {
+	if os.Getenv("CADENCE_BARRIER") == "1" {
+		var signal [1]byte
+		os.Stdin.Read(signal[:])
+	}
+	frequency := counter(freq)
 	rate, err := strconv.Atoi(os.Args[2])
 	if err != nil {
 		panic(err)
@@ -112,8 +128,15 @@ func main() {
 				last.Glyphs = n
 			}
 		}
+		ui.MotionCalling(func() {
+			if last != nil {
+				last.CallingQPC = counter(sysClock)
+				last.Freq = frequency
+			}
+		})
 		ui.ObserveMotion(func(t time.Time, count, shown, refresh, sync uint32, qpc int64, cErr, sErr uint32) {
 			if last != nil {
+				last.ReturnQPC = counter(sysClock)
 				last.Submit = t.Sub(epoch).Nanoseconds()
 				last.Last, last.Shown, last.Refresh, last.Sync = count, shown, refresh, sync
 				last.QPC, last.CountHR, last.StatsHR = qpc, cErr, sErr
@@ -177,6 +200,7 @@ func main() {
 	}
 	video.SetMeasure58Trace(nil)
 	ui.MotionBuilt = nil
+	ui.MotionCalling(nil)
 	ui.ObserveMotion(nil)
 	if active != nil {
 		active.Close()
