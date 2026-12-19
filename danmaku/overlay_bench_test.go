@@ -2,11 +2,56 @@ package danmaku
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
+
+// Record the first frame of a long caption burst. Report both the
+// emitted glyphs and the scene capacity retained after painting.
+func BenchmarkFixedBurst(b *testing.B) {
+	for _, kind := range []string{"Repeated", "Unique", "Multiline"} {
+		b.Run(kind, func(b *testing.B) {
+			rows := make([]timedComment, 800)
+			if kind == "Multiline" {
+				rows = rows[:256]
+			}
+			for i := range rows {
+				body := strings.Repeat("あいうえお", 46)
+				switch kind {
+				case "Unique":
+					body = strings.Repeat("長いコメント", 39) + fmt.Sprintf("%04d", i)
+				case "Multiline":
+					body = strings.Repeat(fmt.Sprintf("歌詞パート %04d　空を越えて\n", i), 5) + "　続く"
+				}
+				rows[i] = timedComment{Body: body, Commands: []string{[]string{"ue", "shita"}[i%2]}}
+			}
+			cues := makeDanmakuCues(rows)
+			b.ReportAllocs()
+			var glyphs, capacity int
+			for b.Loop() {
+				b.StopTimer()
+				var d Overlay
+				rec := ui.NewRecorder(func(c *ui.Context) {
+					d.Draw(c, ui.Rect{W: 960, H: 540}, cues, 700, nil)
+				}, ui.RecorderOptions{Width: 960, Height: 540})
+				b.StartTimer()
+				frame := rec.Frame(0)
+				b.StopTimer()
+				glyphs, capacity = len(frame.Glyphs), cap(frame.Glyphs)
+				rec.Close()
+				if len(d.Active) != len(rows) || glyphs == 0 {
+					b.Fatal("empty or incomplete burst")
+				}
+				b.StartTimer()
+			}
+			b.ReportMetric(float64(glyphs), "glyphs")
+			b.ReportMetric(float64(capacity), "capacity")
+		})
+	}
+}
 
 // First times the first frame of a fresh overlay and recorder (the process
 // stays warm). Seek times only the backward step from 1700 to 1500 ms.
