@@ -28,8 +28,9 @@ func (c Cue) CommentTime() time.Duration {
 }
 
 // Cues converts normalized rows to stable entrance order. fields returns
-// list text, recorded milliseconds and commands. The two apps retain at
-// most 15,000 rows. Larger inputs must still fit the uint16 row index.
+// list text, recorded milliseconds and commands. It may reuse the command
+// slice on the next call. The two apps retain at most 15,000 rows.
+// Larger inputs must still fit the uint16 row index.
 func Cues[T any](rows []T, fields func(*T) (string, int64, []string)) []Cue {
 	if len(rows) > 1<<16 {
 		panic("danmaku: too many rows for cue indices")
@@ -37,9 +38,16 @@ func Cues[T any](rows []T, fields func(*T) (string, int64, []string)) []Cue {
 	cues := make([]Cue, 0, len(rows))
 	ordered, byTime := true, true
 	fixed := 0
-	var previous []string
+	// Top and bottom commands often alternate, interspersed with rows
+	// without commands. Keep two snapshots, never the caller's slice.
+	type entry struct {
+		cmd   [64]string
+		n     int
+		style Style
+	}
+	recent, older := &entry{}, &entry{}
 	var previousMS int64
-	style := ParseStyle(nil)
+	base := ParseStyle(nil)
 	for i := range rows {
 		body, ms, commands := fields(&rows[i])
 		if i > 0 && ms < previousMS {
@@ -50,9 +58,22 @@ func Cues[T any](rows []T, fields func(*T) (string, int64, []string)) []Cue {
 		if strings.TrimSpace(body) == "" {
 			continue
 		}
-		if !slices.Equal(commands, previous) {
+		var style Style
+		switch {
+		case len(commands) == 0:
+			style = base
+		case len(commands) > len(recent.cmd):
+			// Bound storage only. Long lists are still parsed in full.
 			style = ParseStyle(commands)
-			previous = commands
+		case slices.Equal(commands, recent.cmd[:recent.n]):
+			style = recent.style
+		default:
+			if !slices.Equal(commands, older.cmd[:older.n]) {
+				older.n = copy(older.cmd[:], commands)
+				older.style = ParseStyle(commands)
+			}
+			recent, older = older, recent
+			style = recent.style
 		}
 		start, lifetime := ms, FixedLifetime
 		if style.Position == Scroll {
@@ -70,26 +91,51 @@ func Cues[T any](rows []T, fields func(*T) (string, int64, []string)) []Cue {
 		return cues
 	}
 	if byTime {
-		// Each kind has a constant time offset. Merge the two ordered
-		// streams, delaying fixed cues until the moving ones catch up.
-		// At equal starts the fixed cue came first in the original list.
-		pending := make([]Cue, 0, fixed)
-		out := cues[:0]
-		for _, cue := range cues {
-			if cue.Style.Position != Scroll {
-				pending = append(pending, cue)
-				continue
-			}
-			for len(pending) > 0 && pending[0].Start <= cue.Start {
-				out = append(out, pending[0])
-				pending = pending[1:]
-			}
-			out = append(out, cue)
-		}
-		return append(out, pending...)
+		return mergeEntrances(cues, fixed)
 	}
 	slices.SortStableFunc(cues, func(a, b Cue) int {
 		return cmp.Compare(a.Start, b.Start)
 	})
 	return cues
+}
+
+// The input is in recorded time order. At each row, the earliest
+// possible entrance of any following row is one scrolling lead earlier.
+// Fixed captions up to and including that time can be emitted now:
+// on ties they came first in the input. Only the rest must wait.
+// The output never overtakes the input because each row is emitted once.
+func mergeEntrances(cues []Cue, fixed int) []Cue {
+	var slots [64]Cue
+	pending, head := slots[:0], 0
+	out := cues[:0]
+	for _, cue := range cues {
+		until := cue.Start
+		if cue.Style.Position != Scroll {
+			until -= ScrollLeadMS
+		}
+		first := head
+		for head < len(pending) && pending[head].Start <= until {
+			head++
+		}
+		if first != head {
+			out = append(out, pending[first:head]...)
+			fixed -= head - first
+		}
+		if cue.Style.Position == Scroll {
+			out = append(out, cue)
+			continue
+		}
+		if len(pending) == cap(pending) {
+			// Reclaim space in batches. If the next second is too
+			// dense, allocate once for the remaining fixed rows.
+			dst := pending[:0]
+			if head < len(slots)/4 {
+				dst = make([]Cue, 0, fixed)
+			}
+			pending = append(dst, pending[head:]...)
+			head = 0
+		}
+		pending = append(pending, cue)
+	}
+	return append(out, pending[head:]...)
 }
