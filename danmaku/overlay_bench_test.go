@@ -58,3 +58,46 @@ func BenchmarkOverlayPaths(b *testing.B) {
 		}
 	}
 }
+
+// Alternate between two playback positions or two filters after warming
+// both. The visible interval is small compared with the retained video.
+func BenchmarkOverlayRebuild(b *testing.B) {
+	rows := make([]timedComment, 15000)
+	for i := range rows {
+		rows[i] = timedComment{Body: fmt.Sprintf("弾幕 %05d", i), VposMs: int64(i) * 25}
+		switch i % 13 {
+		case 0:
+			rows[i].Commands = []string{"ue", "big"}
+		case 1:
+			rows[i].Commands = []string{"shita"}
+		}
+	}
+	all := makeDanmakuCues(rows)
+	for _, action := range []string{"Seek", "Refilter"} {
+		b.Run(action, func(b *testing.B) {
+			var d Overlay
+			cues, ms := all, int64(6000)
+			r := ui.Rect{W: 960, H: 540}
+			rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, r, cues, ms, nil) }, ui.RecorderOptions{Width: 960, Height: 540})
+			defer rec.Close()
+			frame := func(i int) {
+				if action == "Seek" {
+					ms = 6000 + int64(i%2)*6000
+				} else {
+					d.Refilter()
+					cues = all[i%2:]
+				}
+				rec.Frame(time.Duration(i) * time.Second / 60)
+			}
+			frame(0)
+			frame(1)
+			b.ReportAllocs()
+			for i := 2; b.Loop(); i++ {
+				frame(i)
+			}
+			if len(d.Active) == 0 {
+				b.Fatal("empty replay")
+			}
+		})
+	}
+}

@@ -27,3 +27,18 @@ Linux amd64、Xeon Platinum 8573C、Go 1.27.5、GOMAXPROCS=2。960×540 に異�
 ```sh
 CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^BenchmarkOverlayPaths$' -benchtime=8x -count=5 -benchmem
 ```
+
+## 長い動画での再構築
+
+移動コメントの時刻と幅の索引は、直前の生存分と次の 384 件を収め、密集時は少なくとも移動 1 回分の時間まで広げます。範囲を出たら、その時点でまだ交差し得る先行行から作り直します。フィルター変更時は行位置の数値配列を再利用し、同じ件数でも配置を初期化します。
+
+15,000 件を 25 ms 間隔で並べ、13 件ごとに上固定と下固定を 1 件ずつ含めました。960×540 の Recorder で両状態を一度ずつ描いた後、6 秒と 12 秒の往復、または 6 秒の位置で先頭 1 件の有無を交互に切り替えました。以下は Linux amd64、AMD EPYC 9V74、Go 1.27.5、GOMAXPROCS=2 で同じベンチマークを両版に適用し、実行順を交互にした 7 回の中央値です。時間と割り当て量はいずれも 1 フレームあたりです。
+
+| 操作 | v0.2.0 | 変更後 | v0.2.0 の割り当て | 変更後の割り当て |
+| --- | ---: | ---: | ---: | ---: |
+| シーク | 2.13 ms | 1.57 ms | 1.88 MB | 0.30 MB |
+| 絞り込み | 2.61 ms | 1.74 ms | 2.74 MB | 0.45 MB |
+
+```sh
+CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^BenchmarkOverlayRebuild$' -benchtime=500ms -count=7 -benchmem
+```
