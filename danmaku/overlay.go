@@ -152,7 +152,7 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 	previousBurst := 0
 	if d.reserveScrolling && (restart || ms != d.Last) {
 		if !restart && ms > d.Last {
-			previousBurst = d.scrollingGlyphs(ms)
+			previousBurst = d.scrollingGlyphs(ms, comments[d.Next:])
 		}
 		d.reserveScrolling = false
 	}
@@ -357,16 +357,50 @@ func fixedGlyphAdjustment(body string, width, viewport float32, reserved bool) i
 // Scrolling labels start outside the clip. On the first moving frame
 // after a burst, estimate both passes of the labels still active one
 // entrance lead later. Ignore spaces and rows that are about to expire.
-func (d *Overlay) scrollingGlyphs(ms int64) int {
+func (d *Overlay) scrollingGlyphs(ms int64, pending []Cue) int {
+	until := ms + ScrollLeadMS
 	glyphs := 0
 	for i := range d.Active {
 		item := &d.Active[i]
-		if item.End <= ms+ScrollLeadMS {
-			continue
+		if item.End > until {
+			glyphs += burstGlyphHint(item.Body)
 		}
-		glyphs += burstGlyphHint(item.Body)
 	}
-	return min(burstGlyphLimit, glyphs)
+	glyphs = min(glyphs, burstGlyphLimit)
+	// Fixed captions recorded alongside the wave enter one lead later.
+	// Limit the lookahead to one cue per active label and a quarter of
+	// the current estimate. Larger waves get their own entrance hint.
+	if n := len(d.Active); len(pending) > n && pending[n].Start <= until {
+		return glyphs
+	}
+	fixed, moving, captions := 0, 0, 0
+	for i := range pending {
+		c := &pending[i]
+		if c.Start > until {
+			break
+		}
+		slots := burstGlyphHint(c.Body)
+		if c.Style.Position == Scroll {
+			// These rows are still entering the clip. Allow one of two passes.
+			moving += slots / 2
+		} else {
+			captions++
+			// Leave another burst or a caption needing its fitted width
+			// to the existing entrance estimate.
+			if captions >= burstBatch || slots == 2*burstRunes {
+				return glyphs
+			}
+			fixed += slots
+		}
+		if fixed+moving > glyphs/4 {
+			return glyphs
+		}
+	}
+	// Avoid growing for a continuous stream of mostly clipped text.
+	if fixed < moving {
+		return glyphs
+	}
+	return min(burstGlyphLimit, glyphs+fixed+moving)
 }
 
 // Count both passes of visible text up to the per-row burst estimate.

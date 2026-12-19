@@ -236,14 +236,26 @@ func BenchmarkFixedRedraw(b *testing.B) {
 // Record a second wave of scrolling comments over an already busy
 // viewport. At 2x, each of the 60 frames advances the media by 1/30 s.
 func BenchmarkScrollingBurst(b *testing.B) {
+	benchmarkScrollingBurst(b, 0)
+}
+
+// Fixed rows with the same timestamp enter halfway through the replay.
+func BenchmarkMixedBurst(b *testing.B) {
+	benchmarkScrollingBurst(b, 39)
+}
+
+func benchmarkScrollingBurst(b *testing.B, fixed int) {
 	const older, incoming = 256, 250
-	rows := make([]timedComment, older+incoming)
+	rows := make([]timedComment, older+incoming+fixed)
 	for i := range rows {
 		at := int64(1200)
 		if i >= older {
 			at = 3100
 		}
 		rows[i] = timedComment{Body: fmt.Sprintf("弾幕 %05d A", i), VposMs: at}
+		if i >= older+incoming {
+			rows[i].Commands = []string{[]string{"ue", "shita"}[i%2]}
+		}
 	}
 	cues := makeDanmakuCues(rows)
 	b.ReportAllocs()
