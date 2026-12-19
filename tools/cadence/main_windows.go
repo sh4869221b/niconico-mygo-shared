@@ -9,6 +9,7 @@ import (
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui/video"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -34,6 +35,8 @@ func rows(mode string) []danmaku.Cue {
 		step, burst = 10, 1500
 	case "R":
 		step, burst = 10, 1500
+	case "W":
+		step, burst = 200, 640
 	case "F":
 		step, burst = 10, 4200
 	}
@@ -53,6 +56,11 @@ func rows(mode string) []danmaku.Cue {
 		}
 		if i%7 == 1 {
 			body = fmt.Sprintf("テスト %04d 歌詞　🎵", i)
+		}
+		if mode == "W" && i >= 8000/step {
+			at = 2100
+			commands = []string{[]string{"ue", "shita"}[i%2]}
+			body = fmt.Sprintf("左%d", i%8) + strings.Repeat("　", 78) + "右"
 		}
 		if mode == "F" && i >= 8000/step {
 			at = 2100

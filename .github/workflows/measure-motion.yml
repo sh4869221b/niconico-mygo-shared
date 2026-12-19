@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 13
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -26,13 +26,42 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Compare both painting paths in one process including reference-only replays
+      - name: Stage verified application sources and build their native player views
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $stage = Join-Path $env:RUNNER_TEMP shared
-          git worktree add --detach $stage 4ee9f591d63911445eeba28fd0080c4e19e8c4ac
-          if ($LASTEXITCODE) {throw 'Cannot stage reference'}
-          python tools/cadence/label-test.py $stage
-          if ($LASTEXITCODE) {throw 'Caption checks failed'}
-          if ((git -C $stage status --porcelain)) {throw 'Unexpected reference edits'}
+          $ErrorActionPreference = 'Stop'
+          $harness = Join-Path $PWD 'tools/cadence'
+          foreach ($item in @(
+            @{app='d'; repo='niconico-desktop-mygo'; tag='v0.4.21'; hash='a944815c8c2dece6d3b9b1b6831138e349d98856'},
+            @{app='n'; repo='niconeon'; tag='v0.1.19'; hash='52ba4959de10a16c8ff3e2bb54bfe57e9aee9c12'}
+          )) {
+            $app = $item.app
+            if ($app -eq 'n' -and $env:RUNNER_ARCH -ne 'X64') {continue}
+            $local = Join-Path $env:RUNNER_TEMP $app
+            git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
+            if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
+            $players = @()
+            foreach ($entry in @('v0.2.0','v0.2.2','270c77220e1c0f2d695d250e093036b6898ca697')) {
+              $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
+              $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
+              git worktree add --detach $src $entry
+              if ($LASTEXITCODE) {throw 'Cannot stage reference'}
+              python "$harness/player.py" $app $local $src $dir
+              if ($LASTEXITCODE) {throw 'Trace setup failed'}
+              Push-Location $local
+              $modfile = Join-Path $dir player.mod
+              Copy-Item go.mod $modfile
+              Copy-Item go.sum (Join-Path $dir player.sum)
+              go mod edit "-modfile=$modfile" "-replace=github.com/sh4869221b/niconico-mygo-shared=$src"
+              if ($LASTEXITCODE) {throw 'Cannot configure test build'}
+              $flags = @()
+              if ($app -eq 'n') {$flags += '-tags=mygo_noinspector'}
+              go test -c -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/overlay.json" @flags -o "$dir/releasePlayerProbe.exe" .
+              if ($LASTEXITCODE) {throw 'Timing build failed'}
+              if ((git status --porcelain)) {throw 'Unexpected consumer change'}
+              Pop-Location
+              $players += @("$dir/releasePlayerProbe.exe",$entry)
+            }
+            python "$harness/run-player.py" $app $env:RUNNER_ARCH @players
+            if ($LASTEXITCODE) {throw 'Playback probe failed'}
+          }

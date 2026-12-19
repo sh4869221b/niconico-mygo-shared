@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==2 and targets[0][1]=='v0.2.0' and len(targets[1][1])==40
+assert len(targets)==3 and [t[1] for t in targets[:2]]==['v0.2.0','v0.2.2'] and len(targets[2][1])==40
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -69,6 +69,12 @@ def run(fps,rate,mode,variant,method):
             costs["ui"]=dist([(z["Built"]-z["Start"])/1e6 for z in timed if z["Built"]>=z["Start"]])
             costs["gap"]=dist([(y["Start"]-x["Submit"])/1e6 for x,y in zip(timed,timed[1:]) if x["Submit"]>=x["Start"]])
             costs["glyphs"]=dist([z["Glyphs"]for z in timed])
+            costs["padded"]=[]
+            if mode=="W":
+                for a,b in zip(timed,timed[1:]):
+                    if 2100<=a["OverlayMS"]<4400:
+                        gpu=stamps.get(a["DrawBegin"])
+                        costs["padded"].append([a["OverlayMS"],a["Count"],a["Glyphs"],*[round(v/1e6,4) for v in (a["Built"]-a["Start"],a["DrawEnd"]-a["DrawBegin"],a["Submit"]-a["Start"],b["Start"]-a["Start"],b["Submit"]-a["Submit"],gpu[1] if gpu else -1e6)]])
             costs["bands"]={}
             for low,high in [(1300,2100),(2100,3100),(3100,4450)]:
                 segment=[z for z in matched if low<=z["OverlayMS"]<high]
@@ -98,17 +104,20 @@ def run(fps,rate,mode,variant,method):
     except Exception as e:
         print("error",name,str(e),flush=True)
         return False
-def compare(fps,rate,mode,variant,reverse):
+def compare(fps,rate,mode,variant,reverse,offset=0):
     global player,ref
-    for player,ref in targets[::(-1 if reverse else 1)]:
+    for player,ref in (targets[offset:]+targets[:offset])[::(-1 if reverse else 1)]:
         # ARM64 before the fix can freeze at an accepted speed change.
         # Only the 1x control there is a stable release baseline.
         if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
         if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
 
-compare(30,1,"L","watch0",False)
-for cycle in range(4):
-    cases=[(30,1),(60,1),(30,2)]
-    if cycle%2:cases.reverse()
-    for fps,rate in cases:
-        compare(fps,rate,"H","watch"+str(cycle),bool((cycle+int(fps==60))%2))
+for cycle in range(3):
+    for fps in ((30,60) if cycle!=1 else (60,30)):
+        for j,mode in enumerate(("L","H","W")):
+            reverse=(cycle+j+int(fps==60))%2==1
+            compare(fps,2,mode,"watch"+str(cycle),reverse,(cycle+j)%3)
+            if cycle==0 and mode in ("L","H","W"):
+                compare(fps,1,mode,"watch"+str(cycle),not reverse)
+for fps in (30,"30a"):
+    compare(fps,2,"L","seek",fps==30)
