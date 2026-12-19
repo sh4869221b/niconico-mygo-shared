@@ -56,15 +56,30 @@ def run(exe,ref,rate):
         dt=(b["Start"]-a["Start"])/1e6
         dm=(b["Media"]-a["Media"])/1e6
         return [len(segment),round(dt,1),round(a["Media"]/1e6,1),round(b["Media"]/1e6,1),a["OverlayMS"],b["OverlayMS"],round(dm/dt,3) if dt else 0,round((b["PTS"]-a["PTS"])/1e6,1),max(abs(z["OverlayMS"]-z["Media"]/1e6) for z in segment)]
-    before=[z for z in rows if 950<=z["Media"]/1e6 and z["Start"]/1e6<wait-130]
-    held=[z for z in rows if wait+250<=z["Start"]/1e6<=restart-150]
-    after=[z for z in rows if z["Start"]/1e6>restart+200]
-    report=dict(server=[reached,round(gated,3),round(released,3)],count=len(rows),first=span(rows[:4]),last=span(rows[-4:]),wait=wait,resume=restart,marked=span([z for z in rows if z["Buffer"]]),before=span(before),hold=span(held),after=span(after),maxgap=max([(b["Start"]-a["Start"])/1e6 for a,b in zip(rows,rows[1:])] or [0]))
-    print("stream",ref+"-"+str(rate),json.dumps(report,separators=(',',':')),flush=True)
-    return child.returncode==0 and len(rows)>3 and rows[-1]["Media"]>=8200e6 and reached
+    def intervals(check):
+        parts=[]
+        for a,b in zip(rows,rows[1:]):
+            if not check(a,b):continue
+            if not parts or parts[-1][-1] is not a:parts.append([a])
+            parts[-1].append(b)
+        return [span(xs) for xs in parts if xs[-1]["Start"]-xs[0]["Start"]>200e6]
+    # Separate an actual clock stall from the engine's waiting flag.
+    held=intervals(lambda a,b:abs(b["Media"]-a["Media"])<1000000)
+    marked=intervals(lambda a,b:a["Buffer"] and b["Buffer"])
+    marks=[z for z in data["marks"] if z[1] in (5,8,9,10,11,12,13,14,15,16,17,19,1005,1006,1007,1009)]
+    timed=[z for z in rows if z["Media"]>=5700e6]
+    states=[]
+    for z in rows:
+        ready=[z["NativeReady"]%65536,z["Buffer"],z["NativePaused"],z["Seeking"]]
+        if not states or states[-1][2:]!=ready:
+            states.append([round(z["Start"]/1e6),round(z["Media"]/1e6),*ready])
+    report=dict(server=[reached,round(gated,3),round(released,3)],count=len(rows),marks=marks,hold=held,marked=marked,states=states[:35],after=span(timed),late=sum(v["Buffer"] for v in timed),afterReady=sorted(set(v["NativeReady"]%65536 for v in timed)))
+    print("stream",ref+"-"+str(rate)+"-"+str(cycle),json.dumps(report,separators=(',',':')),flush=True)
+    return child.returncode==0 and len(timed)>3 and rows[-1]["Media"]>=8200e6 and reached
 status=True
-for rate in (1,2):
-    for exe,ref in targets:
-        if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
-        status=run(exe,ref,rate) and status
+for cycle in range(3):
+    for rate in ((1,2) if not cycle else (2,)):
+        for exe,ref in targets[::1 if not cycle%2 else -1]:
+            if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
+            status=run(exe,ref,rate) and status
 if not status:sys.exit(1)

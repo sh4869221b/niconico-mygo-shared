@@ -101,6 +101,15 @@ token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"
 assert src.count(token)==1
 assert src.count('e.state = media.Buffering')==1 and src.count('if e.state == media.Buffering {')==1
 src=src.replace('e.state = media.Buffering','e.state = media.Buffering;MotionWaitNS.Store(time.Now().UnixNano())').replace('if e.state == media.Buffering {','if e.state == media.Buffering { MotionRestartNS.Store(time.Now().UnixNano())')
+initial="func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {\n\te.mu.Lock()"
+assert src.count(initial)==1
+src=src.replace(initial,initial+"""
+ if event!=18 {
+  motionMarks.Lock()
+  if len(motionMarks.values)<256 {motionMarks.values=append(motionMarks.values,[3]int64{time.Now().UnixNano(),int64(event),int64(e.state)})}
+  motionMarks.Unlock()
+ }
+ """)
 put(video,src.replace(token,token+"""
  defer func(start time.Time){MotionFrameTime.Add(time.Since(start).Nanoseconds())}(time.Now())
  MotionRate=callGetDouble(e.engine,23)
@@ -109,6 +118,14 @@ put(video,src.replace(token,token+"""
  MotionReady=call(e.engine,engineGetReadyState)
  MotionSeeking=call(e.engine,engineIsSeeking)!=0
  """)+"""
+var motionMarks struct{sync.Mutex;values [][3]int64}
+func MotionMarks(start time.Time) [][3]int64 {
+ motionMarks.Lock()
+ defer motionMarks.Unlock()
+ out:=append([][3]int64(nil),motionMarks.values...)
+ for i:=range out{out[i][0]=(out[i][0]-start.UnixNano())/1000000}
+ return out
+}
 var MotionFrameTime,MotionWaitNS,MotionRestartNS atomic.Int64
 var MotionRate,MotionDefaultRate float64
 var MotionPaused,MotionSeeking bool
