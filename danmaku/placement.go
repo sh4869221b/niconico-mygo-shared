@@ -179,7 +179,7 @@ func (d *Overlay) reservationMeasure(c Cue, start *StartMetrics) Metrics {
 	if m, ok := d.CachedMeasure(key); ok {
 		return m
 	}
-	if m, ok := start.Lookup(c, key); ok {
+	if m, ok := d.startMeasure(start, c, key); ok {
 		return m
 	}
 	if m, ok := d.Prewarm.Prepared[key]; ok {

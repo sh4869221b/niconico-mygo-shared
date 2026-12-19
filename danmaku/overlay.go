@@ -293,12 +293,12 @@ func (d *Overlay) measureWithStart(c Cue, start *StartMetrics) (Metrics, ui.Labe
 	var layout ui.LabelLayout
 	key := c.MeasureKey()
 	if m, ok := d.CachedMeasure(key); ok {
-		if _, ok := start.Lookup(c, key); ok {
+		if _, ok := d.startMeasure(start, c, key); ok {
 			delete(start.Entries, key)
 		}
 		return m, layout
 	}
-	m, prepared := start.Lookup(c, key)
+	m, prepared := d.startMeasure(start, c, key)
 	if prepared {
 		delete(start.Entries, key)
 		delete(d.Prewarm.Prepared, key)

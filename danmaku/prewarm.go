@@ -77,7 +77,7 @@ func (d *Overlay) PrepareUpcoming(cues []Cue, ms int64, withinBudget func() bool
 		key := cue.MeasureKey()
 		// Start metrics can be canceled before promotion. Only advance
 		// past a contiguous prefix owned by the two viewport caches.
-		if _, ok := start.Lookup(cue, key); ok {
+		if _, ok := d.startMeasure(start, cue, key); ok {
 			continue
 		}
 		if i == p.scanned {
@@ -101,6 +101,8 @@ func (d *Overlay) PrepareUpcoming(cues []Cue, ms int64, withinBudget func() bool
 
 // StartMetrics contains optional precomputed metrics for the initial frames.
 // The UI thread takes ownership of Entries and deletes consumed keys.
+// Supply a batch for the current height, scale and font size. The overlay
+// can reuse moving measurements across width changes and refits fixed text.
 type StartMetrics struct {
 	Entries   map[MeasureKey]Metrics
 	ThroughMS int64
@@ -111,5 +113,14 @@ func (b *StartMetrics) Lookup(cue Cue, key MeasureKey) (Metrics, bool) {
 		return Metrics{}, false
 	}
 	m, ok := b.Entries[key]
+	return m, ok
+}
+
+func (d *Overlay) startMeasure(start *StartMetrics, cue Cue, key MeasureKey) (Metrics, bool) {
+	m, ok := start.Lookup(cue, key)
+	if ok && key.Fixed && m.FitWidth != d.Width {
+		delete(start.Entries, key)
+		return Metrics{}, false
+	}
 	return m, ok
 }
