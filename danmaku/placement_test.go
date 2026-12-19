@@ -120,7 +120,7 @@ func TestDanmakuFreeBandAndLeastOverlap(t *testing.T) {
 					want, least = y, overlap
 				}
 			}
-			if got := p.chooseY(float32(h), height); got != float32(want) {
+			if got := p.chooseY(float32(h), height, Scroll); got != float32(want) {
 				t.Fatalf("mask %08b height %d: got y=%g, want %d", mask, h, got, want)
 			}
 		}
@@ -130,13 +130,13 @@ func TestDanmakuFreeBandAndLeastOverlap(t *testing.T) {
 	p.addBand(0, 5, true)
 	p.addBand(0, 5, true)
 	p.addBand(5, 8, true)
-	if y := p.chooseY(4, height); y != 4 {
+	if y := p.chooseY(4, height, Scroll); y != 4 {
 		t.Fatalf("overlapping the crowded edge, got y=%g", y)
 	}
 	p.edges = p.edges[:0]
 	p.addBand(0, 4, false)
 	p.addBand(4, 8, true)
-	if y := p.chooseY(4, height); y != 0 {
+	if y := p.chooseY(4, height, Scroll); y != 0 {
 		t.Fatalf("did not give up a margin to prevent an actual collision, got y=%g", y)
 	}
 }
@@ -232,7 +232,7 @@ func individualPositions(width, height float32, items []plannedComment) []planne
 				p.addBand(top, bottom, gap < LabelWidthAllowance)
 			}
 		}
-		y := p.chooseY(c.Height, height)
+		y := p.chooseY(c.Height, height, c.position)
 		if c.position == Bottom {
 			y = height - c.Height - y
 		}
@@ -523,5 +523,27 @@ func TestCommonCenterMatchesIndividualPriority(t *testing.T) {
 	cues[119].Start = ScrollLifetime/2 + 1
 	if commonCenter(cues) {
 		t.Fatal("fixed caption enters after midpoint")
+	}
+}
+
+func TestBurstOverflowStillFitsSmallLabels(t *testing.T) {
+	p := placement{burst: true}
+	p.addBand(0, 47, true)
+	p.addBand(53, 100, true)
+	p.chooseY(7, 100, Scroll)
+	if p.noFit != [2]float32{7, 0} {
+		t.Fatalf("remembered heights %v", p.noFit)
+	}
+	// A smaller label fits in the remaining gap with room for the outline.
+	if y := p.chooseY(2, 100, Top); y != 49 {
+		t.Fatalf("smaller label at %v, want 49", y)
+	}
+	p.chooseY(8, 100, Bottom)
+	if p.noFit != [2]float32{7, 8} {
+		t.Fatalf("search directions interfered: %v", p.noFit)
+	}
+	p.restart(nil, 0, true)
+	if p.noFit != [2]float32{} {
+		t.Fatal("kept an overflow threshold after a restart")
 	}
 }

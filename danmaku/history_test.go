@@ -290,8 +290,14 @@ func TestOverlaySameLengthRefilterAndLayoutReuse(t *testing.T) {
 	}
 	ms = 1500
 	rec.Frame(time.Second)
-	if d.Layouts[0] != saved {
-		t.Fatal("lost layout on backward seek")
+	if d.Layouts[0] != saved || len(d.held) != 0 {
+		t.Fatal("rebuilt the unchanged paint list on a short backward seek")
+	}
+	d.RebuildActive()
+	ms = 1700
+	rec.Frame(1500 * time.Millisecond)
+	if d.Layouts[0] != saved || len(d.held) != 0 {
+		t.Fatal("rebuilt the unchanged paint list on a short forward seek")
 	}
 	cues = all[:len(all)-1]
 	d.Refilter()
@@ -305,4 +311,72 @@ func TestOverlaySameLengthRefilterAndLayoutReuse(t *testing.T) {
 			t.Fatal("scratch retained expired layouts")
 		}
 	}
+}
+
+func TestOverlayShortSeek(t *testing.T) {
+	cues := makeDanmakuCues([]timedComment{
+		{Body: "先行", VposMs: 1000},
+		{Body: "上", VposMs: 100, Commands: []string{"ue"}},
+		{Body: "後続", VposMs: 1600},
+		{Body: "下", VposMs: 900, Commands: []string{"shita"}},
+	})
+	var d Overlay
+	var ms int64
+	var start *StartMetrics
+	r := ui.Rect{W: 640, H: 360}
+	rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, r, cues, ms, start) }, ui.RecorderOptions{Width: 640, Height: 360})
+	defer rec.Close()
+	frame := time.Duration(0)
+	draw := func(at int64) {
+		t.Helper()
+		ms = at
+		rec.Frame(frame)
+		frame += time.Second / 60
+		checkLiveCues(t, cues, ms, d.Active)
+		if len(d.Layouts) != len(d.Active) || d.Next != firstEntrance(cues, ms+1) || d.LayoutDirty {
+			t.Fatalf("at %d: %d active, %d layouts, next %d, dirty %t", ms, len(d.Active), len(d.Layouts), d.Next, d.LayoutDirty)
+		}
+		for _, label := range d.Active {
+			if d.nextExpiry > label.End || d.nextExpiry <= ms {
+				t.Fatalf("at %d: invalid next expiry %d", ms, d.nextExpiry)
+			}
+		}
+	}
+	draw(950)
+	want := slices.Clone(d.Active)
+	active, layouts := d.Active, d.Layouts
+	first := layouts[0]
+	draw(600)
+	d.RebuildActive()
+	draw(99)
+	if d.nextExpiry != 4000 || d.Layouts[0] != first {
+		t.Fatal("lost retained layout or kept a trimmed fixed label's earlier expiry")
+	}
+	for i := 1; i < len(active); i++ {
+		if active[i] != (Label{}) || layouts[i] != (ui.LabelLayout{}) {
+			t.Fatalf("trimmed row %d still holds text or layout", i)
+		}
+	}
+	d.RebuildActive()
+	draw(950)
+	if !slices.Equal(want, d.Active) {
+		t.Fatal("replaying the trimmed suffix changed placement")
+	}
+	draw(3100)
+	draw(3099) // Restore the fixed label that expired between two live moving labels.
+	draw(4300)
+	draw(950)
+	if !slices.Equal(want, d.Active) {
+		t.Fatal("failed to restore expired labels")
+	}
+	key := cues[0].MeasureKey()
+	start = &StartMetrics{ThroughMS: 950, Entries: map[MeasureKey]Metrics{key: d.Measures[key]}}
+	d.RebuildActive()
+	draw(950)
+	if len(start.Entries) != 0 {
+		t.Fatal("skipped pending start measurements")
+	}
+	cues = nil
+	d.InvalidateLayout()
+	draw(0)
 }

@@ -88,7 +88,7 @@ func (d *Overlay) Refilter() {
 	d.RebuildActive()
 }
 
-// RebuildActive restarts an unchanged stream after a seek.
+// RebuildActive signals a seek within an unchanged stream.
 func (d *Overlay) RebuildActive() {
 	d.Prewarm.Reset()
 	d.LayoutDirty = true
@@ -124,9 +124,14 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 		d.metricsScaleChanged = false
 	}
 	var held []ui.LabelLayout
-	if resized || d.LayoutDirty || len(d.placement.boxes) != len(comments) || d.placement.outside(ms) || ms < d.Last || ms-d.Last >= ScrollLifetime {
+	restart := resized || len(d.placement.boxes) != len(comments) ||
+		d.placement.outside(ms) || ms-d.Last >= ScrollLifetime
+	if restart || d.LayoutDirty || ms < d.Last {
 		d.Prewarm.Reset()
 		d.LayoutDirty = false
+		restart = restart || !d.resumeAt(comments, ms, start)
+	}
+	if restart {
 		// Smaller bursts usually fit in the shared text cache. Avoid a
 		// separate row index for ordinary seeks and font changes.
 		if d.Height == r.H && len(d.Active) >= 1024 {
@@ -203,6 +208,42 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 		d.drawLabels = d.paint
 	}
 	ui.Box(ctx).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).IgnoreInput(true).AccessHidden(true).Draw(d.drawLabels)
+}
+
+// Inside the same placement interval a short forward seek can use
+// normal playback. On a rewind, keep the live prefix only if no
+// previously expired cue can reappear.
+func (d *Overlay) resumeAt(cues []Cue, ms int64, start *StartMetrics) bool {
+	// A supplied batch must still be consumed by the rebuild.
+	if d.Next > len(cues) || start != nil && len(start.Entries) != 0 {
+		return false
+	}
+	if ms >= d.Last {
+		return true
+	}
+	// If all Next-len(Active) earlier entrances are guaranteed to be
+	// over, the remaining entrances exactly match the active slice.
+	first := d.Next - len(d.Active)
+	if first > 0 && cues[first-1].Start+ScrollLifetime > ms {
+		return false
+	}
+	if len(d.Active) == 0 || d.Active[len(d.Active)-1].Start <= ms {
+		return true
+	}
+	n := firstEntrance(cues[first:d.Next], ms+1)
+	clear(d.Active[n:])
+	clear(d.Layouts[n:])
+	d.Active = d.Active[:n]
+	d.Layouts = d.Layouts[:n]
+	d.Next = first + n
+	// A later fixed label may have owned the earliest expiry.
+	d.nextExpiry = 0
+	for i := range d.Active {
+		if i == 0 || d.Active[i].End < d.nextExpiry {
+			d.nextExpiry = d.Active[i].End
+		}
+	}
+	return true
 }
 
 // Shared text cache eviction can otherwise reshape a whole large burst
