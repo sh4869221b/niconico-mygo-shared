@@ -123,3 +123,19 @@ CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^Bench
 CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^BenchmarkFixedBurst$' -benchtime=2x -count=7 -benchmem
 CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^BenchmarkFixedBurst$/^Small' -benchtime=10x -count=11 -benchmem
 ```
+
+## 再生途中に同時に入る固定コメント
+
+開始と終了の時刻が同じ固定コメントが続く間は、上下の向きや文字幅によらず、直前の固定コメントが占める高さを加算します。幅も同じなら横移動する文字との交差も再利用します。先に予約する 4 件では、個別に先行コメントを調べます。
+
+960×540 で移動と固定を混ぜた 128 件に続き、再生時刻 2.1 秒に固定 4,200 件を配置しました。2932a5d と交互に 12 回ずつ 9 セット計測した中央値です。寸法を与えて配置だけを測るため、映像や文字の描画時間、画面の提示間隔は含みません。
+
+| 条件 | 配置時間 | 割り当て量 |
+| --- | ---: | ---: |
+| 上固定、同じ幅と高さ | 15.81 → 6.46 ms | 1.17 → 0.90 MB |
+| 上下交互、高さ 5 種類 | 28.15 → 13.83 ms | 1.39 → 0.90 MB |
+| 上固定、幅 7 種類 | 16.10 → 11.05 ms | 1.17 → 0.90 MB |
+
+```sh
+CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^BenchmarkFixedSequence$' -benchtime=12x -count=9 -benchmem
+```

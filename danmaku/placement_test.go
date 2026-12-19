@@ -494,6 +494,92 @@ func TestDanmakuMixedFixedWidths(t *testing.T) {
 	}
 }
 
+// Start partway through a mixed stream so fixed captions must still
+// account for moving predecessors, including the four priority slots.
+func fixedSequence(n int) []plannedComment {
+	items := make([]plannedComment, 128+n)
+	for i := range items {
+		at := int64(i * 10)
+		c := plannedComment{Box: Box{
+			Start: at, End: at + ScrollLifetime, Width: float32(120 + i%17*11), Height: float32(28 + i%4*4),
+		}}
+		if i >= 128 {
+			c.position = Top
+			c.Box = Box{Start: 2100, End: 2100 + FixedLifetime, Width: 175, Height: 44}
+		} else if i%13 < 2 {
+			c.position = Top
+			c.End = at + FixedLifetime
+		}
+		items[i] = c
+	}
+	return items
+}
+
+func TestFixedRunMatchesFreshConflicts(t *testing.T) {
+	items := fixedSequence(560)
+	for i := 128; i < len(items); i++ {
+		c := &items[i]
+		c.Height = 21.25 + float32(i%7)*4.5
+		if i%2 == 0 {
+			c.position = Bottom
+		}
+		if i%19 == 0 {
+			c.Width = 930
+		}
+		if i%31 == 0 {
+			c.Height = 540
+		}
+		if i%41 == 0 {
+			c.Width = 0
+		}
+		if i >= 420 {
+			c.Start += 1200
+			c.End += 1200
+		}
+	}
+	d, cues := measuredOverlay(960, 540, items)
+	ref, _ := measuredOverlay(960, 540, items)
+	for pass := range 2 {
+		d.placement.restart(cues, 0, true)
+		ref.placement.restart(cues, 0, true)
+		if d.placement.fixedNext != 0 {
+			t.Fatal("retained an eligible fixed row after restart")
+		}
+		used := false
+		for i, cue := range cues {
+			// Stop partway through a valid run to exercise restart.
+			if pass == 0 && i == 201 {
+				if d.placement.fixedNext != i {
+					t.Fatal("no run pending at restart")
+				}
+				break
+			}
+			ref.placement.fixedNext = 0
+			m := d.MeasureCue(cue)
+			got := d.placeCue(cues, i, m, nil)
+			want := ref.placeCue(cues, i, m, nil)
+			if got != want {
+				t.Fatalf("pass %d row %d: got %+v, want %+v", pass, i, got, want)
+			}
+			used = used || len(d.placement.fixedRun) != 0
+		}
+		if !used {
+			t.Fatal("did not retain any fixed conflicts")
+		}
+	}
+}
+
+func TestFixedRunKeepsOptionalMargin(t *testing.T) {
+	// Adding a fixed caption cancels a hard boundary at y=40. The
+	// optional margin of a moving label still begins there.
+	bands := coverage{{Y: 0, delta: 1}, {Y: 40, delta: -1, extra: 1}, {Y: 80, extra: -1}}
+	bands.add(verticalBand{40, 80}, 1)
+	want := coverage{{Y: 0, delta: 1}, {Y: 40, extra: 1}, {Y: 80, delta: -1, extra: -1}}
+	if !slices.Equal(bands, want) {
+		t.Fatalf("got %v, want %v", bands, want)
+	}
+}
+
 // A single second of entrances. The fixed captions have been fitted
 // from different original lengths to the same width. Count merged edges
 // independently of runner speed and ensure every painted height is exact.
