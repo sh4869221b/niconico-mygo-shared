@@ -61,10 +61,25 @@ func (h *LabelLayout) Extent(content string, font Font, width float32, centered 
 	return layoutExtent(layout, centered)
 }
 
+// A hit must match the exact layout, device placement, raster mode and
+// colors of an earlier label in the same glyph operation.
+type labelStamp struct {
+	layout                     *text.Layout
+	x, y, strokeWidth, opacity float32
+	fill, stroke               scene.Color
+	opaque                     bool
+}
+
+type labelCopy struct {
+	stamp      labelStamp
+	begin, end int32
+}
+
 // LabelPainter collects consecutive labels in the same clip during one
 // paint callback. Each glyph has its own color, so the stroke and fill
 // of one label can precede those of the next in a single scene operation.
 type LabelPainter struct {
+	recent  [128]labelCopy // only within this callback
 	p       *Painter
 	dir     Direction
 	last    int
@@ -153,6 +168,23 @@ func (labels *LabelPainter) Draw(held *LabelLayout, r Rect, content string, font
 	p.opaque = saved
 }
 
+// replay appends all passes in order, even for translucent labels.
+// A new clip or any intervening paint starts a different operation.
+func (labels *LabelPainter) replay(e *labelCopy, k labelStamp) bool {
+	s := labels.p.s
+	n := len(s.Ops)
+	if n == 0 || n != labels.last || e.stamp != k {
+		return false
+	}
+	op := &s.Ops[n-1]
+	if e.begin < op.Start || e.end > op.End || int(op.End) != len(s.Glyphs) {
+		return false
+	}
+	s.Glyphs = append(s.Glyphs, s.Glyphs[e.begin:e.end]...)
+	op.End = int32(len(s.Glyphs))
+	return true
+}
+
 // paintCachedLabel looks up both images under one lock per line. Collect
 // the whole label before drawing so all strokes precede all fills, even on
 // a cache miss or when we run out of scratch and use textForeground.
@@ -164,6 +196,19 @@ func (labels *LabelPainter) paintCachedLabel(l *text.Layout, r Rect, fill Color,
 		fill.wide.ok() || stroke.color.wide.ok() || p.transform.Set ||
 		p.inline != nil && (p.inline.first != nil || p.inline.world.Set) {
 		return false
+	}
+	var repeated *labelCopy
+	var stamp labelStamp
+	if l.Params.Align == text.Center && len(l.Runes) > 0 && len(p.s.Glyphs) >= 128 {
+		// Integer row positions have similar low bits. Use the upper
+		// seven bits of a multiplicative hash and distinguish common
+		// prefixes by their last rune. replay checks the full key.
+		key := math.Float32bits(r.Y)*0x9e3779b9>>25 ^ uint32(l.Runes[len(l.Runes)-1])
+		repeated = &labels.recent[key%uint32(len(labels.recent))]
+		stamp = labelStamp{l, r.X, r.Y, stroke.width, p.opacity, fill.scene(), stroke.color.scene(), p.opaque}
+		if labels.replay(repeated, stamp) {
+			return true
+		}
 	}
 	shade := text.ShadeOf(fill.R, fill.G, fill.B)
 	scratch := labels.scratch[:]
@@ -238,6 +283,9 @@ func (labels *LabelPainter) paintCachedLabel(l *text.Layout, r Rect, fill Color,
 		}
 	}
 	if end := int32(len(p.s.Glyphs)); end > begin {
+		if repeated != nil {
+			*repeated = labelCopy{stamp, begin, end}
+		}
 		// Only extend our own last op, never across a new clip or
 		// another paint command.
 		if n := len(p.s.Ops); n > 0 && labels.last == n && p.s.Ops[n-1].End == begin {
