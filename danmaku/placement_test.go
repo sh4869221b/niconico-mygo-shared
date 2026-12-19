@@ -612,6 +612,39 @@ func TestFixedRunMatchesFreshConflicts(t *testing.T) {
 	}
 }
 
+func TestFixedRunRechecksChangedCrossings(t *testing.T) {
+	// At 3 seconds the moving label has cleared the center but still
+	// crosses a wide fixed label. Its full-height band then blocks all
+	// gaps for the wide caption and none for the two narrower ones.
+	const width, height = 960, 100
+	p := placement{boxes: make([]plannedComment, 4)}
+	p.boxes[0] = plannedComment{Box: Box{Width: 100, Height: height, End: ScrollLifetime}, band: verticalBand{0, height}, position: Scroll}
+	p.scrolling.add(0, 100)
+	cues := make([]Cue, 4)
+	for i := 1; i < len(cues); i++ {
+		cues[i] = Cue{Start: 3000, End: 3000 + FixedLifetime, Style: Style{Position: Top}}
+	}
+	p.place(cues, 1, 1, Metrics{Width: 900, Height: 10}, width, height)
+	if p.noFit[0] != 10 {
+		t.Fatalf("no overflow for wide caption: %v", p.noFit)
+	}
+	for i := 2; i < 4; i++ {
+		b := p.place(cues, i, i, Metrics{Width: 100, Height: 10}, width, height)
+		if b.Y != float32((i-1)*12) {
+			t.Fatalf("row %d did not regain its outline margin at y=%g", i, b.Y)
+		}
+	}
+}
+
+func TestLeastOverlapMirroredRounding(t *testing.T) {
+	// A reflected bottom reservation can reach just past zero after
+	// float32 addition and subtraction. The first legal minimum is zero.
+	p := placement{edges: []overlapEdge{{Y: -0x1p-16, delta: 1}, {Y: 164.00581, delta: -1}}}
+	if y := p.leastOverlap(34.39009, 129.61572); y != 0 {
+		t.Fatalf("reflected band moved label to y=%g", y)
+	}
+}
+
 func TestFixedRunKeepsOptionalMargin(t *testing.T) {
 	// Adding a fixed caption cancels a hard boundary at y=40. The
 	// optional margin of a moving label still begins there.

@@ -60,6 +60,12 @@ func (p *placement) include(bands coverage, optional bool) {
 	if len(bands) == 0 {
 		return
 	}
+	// The first hard group is already sorted and coalesced. Copy it
+	// because bottom placement may reflect the result in place.
+	if len(p.edges) == 0 && !optional {
+		p.edges = append(p.edges, bands...)
+		return
+	}
 	old, out := p.edges, p.scratch[:0]
 	for _, e := range bands {
 		if optional {
@@ -211,11 +217,13 @@ func (s *scrollIndex) collect(p *placement, cues []Cue, i int, width, margin flo
 			s.release(j, prev)
 		}
 	}
-	p.include(s.entering, optional)
+	// Merge the small suffix buckets before the whole entering set
+	// to avoid repeatedly copying that set through the scratch buffer.
 	first := firstEntrance(cues, c.Start-c.clearance(width, margin)+1)
 	for j := len(cues) - first; j > 0; j -= j & -j {
 		p.include(s.released[j], optional)
 	}
+	p.include(s.entering, optional)
 }
 
 // For crossings with fixed captions, keep disjoint power-of-two
@@ -261,7 +269,9 @@ func (s *placementGroups) add(i int, width float32) {
 }
 
 func (s *placementGroups) collect(p *placement, c plannedComment, end int, width, margin float32) {
-	for i := range s.roots {
+	// Combine counts from the smallest root first. The order of
+	// reservations and the order of painting are independent of this.
+	for i := len(s.roots) - 1; i >= 0; i-- {
 		s.roots[i].collect(p, c, end, width, margin)
 	}
 }
