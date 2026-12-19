@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==2 and [t[1] for t in targets]==['683b60690f7e1600faccb1fa3ec99dc32e5b8065','8524d827170e7baa2b9b441c2857b04ea7cf7f34']
+assert len(targets)==2 and [t[1] for t in targets]==['683b60690f7e1600faccb1fa3ec99dc32e5b8065','47d78a6b6f2c8818dfa5536d5c14a5bf24753730']
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -139,15 +139,10 @@ def compare(fps,rate,mode,variant,reverse,offset=0):
         if not run(fps,rate,mode,variant,"standard"):errors.append((ref,fps,rate,mode,variant))
 
 errors=[]
-for cycle in range(4):
-    for i,(fps,kind) in enumerate((("30hd","L"),("60hd","L"),("30hd","H"),("60hd","H"),("60hd","V"),("60hd","Q"),("60hd","G"),("60hd","E"),("60hd","D"))):
-        methods=("watch",)
-        if fps=="60hd" and kind in ("H","Q","G"):
-            methods=("watch","quiet") if (cycle+i)%2==0 else ("quiet","watch")
-        for method in methods:
-            compare(fps,2,kind,method+str(cycle),(cycle+i+(method=="quiet"))%2==1)
-    for i,kind in enumerate(("L","H","V","Q","G","E","D")):
-        compare("60hd",1,kind,"watch"+str(cycle),(cycle+i)%2==1)
-for fps in ("30hd","60hd"):
-    compare(fps,2,"L","seek",fps=="30hd")
+compare("60hd",2,"L","warm0",False)
+for cycle in range(8):
+    for i,kind in enumerate(["Q","H"]):
+        for method in (["quiet","watch"] if (cycle//2+i)%2 else ["watch","quiet"]):
+            compare("60hd",2,kind,method+str(cycle),(cycle+i+(method=="quiet"))%2==1)
+    compare("60hd",1,"D","watch"+str(cycle),cycle%2==0)
 if errors:print("diagnosis errors",json.dumps(errors),flush=True);sys.exit(2)
