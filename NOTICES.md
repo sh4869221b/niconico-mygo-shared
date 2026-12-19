@@ -54,3 +54,5 @@
 | golang.org/x/image v0.48.0, x/net v0.65.0, x/text v0.45.0 (BSD-3-Clause) | golang-x-*-LICENSE, golang-x-*-PATENTS |
 | [Unicode データ](https://www.unicode.org/license.txt) | Unicode-LICENSE |
 | [Public Suffix List](https://github.com/publicsuffix/list/blob/d6c92f1bbb7433e5db7b8405c25d4035fb8ff376/public_suffix_list.dat)（x/net/publicsuffix の生成元、MPL-2.0） | public-suffix-list-LICENSE |
+
+[文字画像の再配置前の処理の変更](tools/label-retry.patch) は `internal/text/label.go` と `internal/text/label_test.go` に適用します。最初の描画ですでに領域不足が判明した字形は、同じ描画中だけ通常の描画処理と同様に空として扱います。最初の割り当てと再描画時は従来どおり処理します。
