@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert [t[1] for t in targets]==['9e7014244708afb59b93fc0ebee05325e91c26ef','repeated']
+assert len(targets)==3 and [t[1] for t in targets[:2]]==['v0.2.0','v0.2.2'] and len(targets[2][1])==40
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -21,11 +21,19 @@ def observed(frames,events):
     motion=[]
     deltas=[]
     ticks=[]
+    excluded=dict(gap=0,back=0,uncertain=0)
     for (e,x),(f,y) in zip(hits,hits[1:]):
-        if f[3]-e[3]!=1 or x['Media']>y['Media']: continue
+        if f[3]-e[3]!=1:
+            excluded['gap']+=1
+            continue
+        if x['Media']>y['Media']:
+            excluded['back']+=1
+            continue
         if f[4]>e[4]>0:
             ticks.append(f[4]-e[4])
-        if max(e[2]-e[0],f[2]-f[0])>3e6:continue
+        if max(e[2]-e[0],f[2]-f[0])>3e6:
+            excluded['uncertain']+=1
+            continue
         delta=(f[2]-e[2])/1e6
         speed=y['Rate']
         captions=y['OverlayMS']-x['OverlayMS']
@@ -35,7 +43,7 @@ def observed(frames,events):
         motion.append([abs(captions-speed*delta),abs(dx-captions*expected),abs(actual-dx),abs(actual-speed*delta*expected)])
         deltas.append([round(v,4) for v in (delta,(y["Media"]-x["Media"])/1e6,captions,dx,actual,(y["PTS"]-x["PTS"])/1e6,(y["Submit"]-x["Submit"])/1e6,(y["Start"]-x["Start"])/1e6,expected,(x["Requested"])/1e6,max(e[2]-e[0],f[2]-f[0])/1e6,x["OverlayMS"])])
         pairs.append(((f[2]-e[2])/1e6,(y['Media']-x['Media'])/1e6,x['Glyph']-y['Glyph'],(y['PTS']-x['PTS'])/1e6,(y['Submit']-x['Submit'])/1e6,x['X']-y['X'],y['OverlayMS']-x['OverlayMS'],(f[2]-y['Start'])/1e6))
-    return {'ambiguous':ambiguous,'deltas':deltas,'errors':[dist(x)for x in zip(*motion)],'missing':len(set(records)-{e[3]for e in events}),'observations':len(events),'attempts':events[-1][-1],'submissions':len(records),'matched':len(hits),'idStart':events[0][3],'idEnd':events[-1][3],'pollWidth':dist(bounds),'lag':dist(delay),'negative':sum(v<0 for v in delay),'ticks':dist(ticks),'pairs':len(pairs),'observed':[dist(x) for x in zip(*pairs)],'constant':[sum(z[k]==0 for z in pairs)for k in (2,3,6)],'first':events[6:8]}
+    return {'excluded':excluded,'ambiguous':ambiguous,'deltas':deltas,'errors':[dist(x)for x in zip(*motion)],'missing':len(set(records)-{e[3]for e in events}),'observations':len(events),'attempts':events[-1][-1],'submissions':len(records),'matched':len(hits),'idStart':events[0][3],'idEnd':events[-1][3],'pollWidth':dist(bounds),'lag':dist(delay),'negative':sum(v<0 for v in delay),'ticks':dist(ticks),'pairs':len(pairs),'observed':[dist(x) for x in zip(*pairs)],'constant':[sum(z[k]==0 for z in pairs)for k in (2,3,6)],'first':events[6:8]}
 
 def run(fps,rate,mode,variant,method):
     name=f"{app}-{ref}-{fps}-{rate}-{mode}-{variant}-{method}"
@@ -70,11 +78,11 @@ def run(fps,rate,mode,variant,method):
             costs["gap"]=dist([(y["Start"]-x["Submit"])/1e6 for x,y in zip(timed,timed[1:]) if x["Submit"]>=x["Start"]])
             costs["glyphs"]=dist([z["Glyphs"]for z in timed])
             costs["padded"]=[]
-            if mode in ("U","R","J","W","H","L"):
+            if mode in ("W","J","L","H","R"):
                 for a,b in zip(timed,timed[1:]):
                     if 2100<=a["OverlayMS"]<4400:
                         gpu=stamps.get(a["DrawBegin"])
-                        costs["padded"].append([a["OverlayMS"],a["Count"],a["Glyphs"],*[round(v/1e6,4) for v in (a["Built"]-a["Start"],a["DrawEnd"]-a["DrawBegin"],a["Submit"]-a["Start"],b["Start"]-a["Start"],b["Submit"]-a["Submit"],gpu[1] if gpu else -1e6)]])
+                        costs["padded"].append([a["OverlayMS"],a["Count"],a["Glyphs"],*[round(v/1e6,4) for v in (a["Built"]-a["Start"],a["DrawEnd"]-a["DrawBegin"],a["Submit"]-a["Start"],b["Start"]-a["Start"],b["Submit"]-a["Submit"],gpu[1] if gpu else -1e6,a["MediaWork"],b["Media"]-a["Media"],b["PTS"]-a["PTS"])]])
             costs["bands"]={}
             for low,high in [(1300,2100),(2100,3100),(3100,4450)]:
                 segment=[z for z in matched if low<=z["OverlayMS"]<high]
@@ -112,14 +120,12 @@ def compare(fps,rate,mode,variant,reverse,offset=0):
         if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
         if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
 
-for cycle in range(4):
-    for fps in ((30,60) if cycle%2==0 else (60,30)):
-        for j,mode in enumerate(("R","U","J","L","H")):
-            if fps==30 and mode in ("L","H","J"):continue
-            if cycle>1 and mode in ("L","H"):continue
+for cycle in range(3):
+    for fps in ((30,60) if cycle!=1 else (60,30)):
+        for j,mode in enumerate(("L","H","W","J","R")):
             reverse=(cycle+j+int(fps==60))%2==1
-            compare(fps,2,mode,"watch"+str(cycle),reverse)
-            if cycle==0 and fps==60:
+            compare(fps,2,mode,"watch"+str(cycle),reverse,(cycle+j)%3)
+            if cycle==0 and mode in ("L","H","W","J","R"):
                 compare(fps,1,mode,"watch"+str(cycle),not reverse)
 for fps in (30,"30a"):
     compare(fps,2,"L","seek",fps==30)

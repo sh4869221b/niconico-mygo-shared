@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -41,14 +41,11 @@ jobs:
             git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
             if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
             $players = @()
-            foreach ($entry in @('9e7014244708afb59b93fc0ebee05325e91c26ef','repeated')) {
+            foreach ($entry in @('v0.2.0','v0.2.2','522cc991754e981bc077029e40909ae49dc9a592')) {
               $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
               $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
-              git worktree add --detach $src 9e7014244708afb59b93fc0ebee05325e91c26ef
+              git worktree add --detach $src $entry
               if ($LASTEXITCODE) {throw 'Cannot stage reference'}
-              if ($entry -eq 'repeated') {
-                Copy-Item "$harness/label-variant.go.in" "$src/mygo/ui/text_label.go"
-              }
               python "$harness/player.py" $app $local $src $dir
               if ($LASTEXITCODE) {throw 'Trace setup failed'}
               Push-Location $local
