@@ -902,19 +902,26 @@ func (r *Renderer) newTexture(t *texture, w, h int, format uint32, pix []byte, b
 	return nil
 }
 
-// syncAtlas uploads what changed in an atlas.
-func (r *Renderer) syncAtlas(t *texture, a *scene.Atlas, format uint32) error {
+// syncAtlas uploads what changed in an atlas. Each slot always uses
+// the same format, so a repack need not replace a same-sized texture.
+func (r *Renderer) syncAtlas(t *texture, a, previous *scene.Atlas, format uint32) error {
 	if a == nil {
 		return nil
 	}
-	if t.tex == 0 || t.gen != a.Generation() || t.w != a.W || t.h != a.H {
+	if t.tex == 0 || t.srv == 0 || t.w != a.W || t.h != a.H {
 		if err := r.newTexture(t, a.W, a.H, format, a.Pix, a.BPP); err != nil {
 			return err
 		}
 		t.gen, t.ver = a.Generation(), a.Version()
 		return nil
 	}
-	rects, full := a.Changes(t.gen, t.ver)
+	// Generation and version are local to one atlas. A different one
+	// can have the same counters and entirely different pixels.
+	var rects []image.Rectangle
+	full := a != previous
+	if !full {
+		rects, full = a.Changes(t.gen, t.ver)
+	}
 	if full {
 		call(r.ctx, ctxUpdateSubresource, t.tex, 0, 0, uintptr(unsafe.Pointer(&a.Pix[0])), uintptr(a.W*a.BPP), 0)
 	}
@@ -923,7 +930,7 @@ func (r *Renderer) syncAtlas(t *texture, a *scene.Atlas, format uint32) error {
 		src := a.Pix[(rc.Min.Y*a.W+rc.Min.X)*a.BPP:]
 		call(r.ctx, ctxUpdateSubresource, t.tex, 0, uintptr(unsafe.Pointer(&b)), uintptr(unsafe.Pointer(&src[0])), uintptr(a.W*a.BPP), 0)
 	}
-	t.ver = a.Version()
+	t.gen, t.ver = a.Generation(), a.Version()
 	return nil
 }
 
@@ -1128,13 +1135,14 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
 			return false, nil
 		}
 	}
-	if err := r.syncAtlas(&r.mask, s.MaskAtlas, formatR8Unorm); err != nil {
+	if err := r.syncAtlas(&r.mask, s.MaskAtlas, r.atlases[0], formatR8Unorm); err != nil {
 		return false, err
 	}
-	if err := r.syncAtlas(&r.color, s.ColorAtlas, formatR8G8B8A8Unorm); err != nil {
+	r.atlases[0] = s.MaskAtlas
+	if err := r.syncAtlas(&r.color, s.ColorAtlas, r.atlases[1], formatR8G8B8A8Unorm); err != nil {
 		return false, err
 	}
-	r.atlases = [2]*scene.Atlas{s.MaskAtlas, s.ColorAtlas}
+	r.atlases[1] = s.ColorAtlas
 	if err := r.drawCanvases(s); err != nil {
 		return false, err
 	}
@@ -1229,13 +1237,13 @@ func (r *Renderer) drawCanvas(c *scene.Image) error {
 	}()
 	if a := cs.MaskAtlas; a != nil && a != r.atlases[0] {
 		r.mask = texture{}
-		if err := r.syncAtlas(&r.mask, a, formatR8Unorm); err != nil {
+		if err := r.syncAtlas(&r.mask, a, nil, formatR8Unorm); err != nil {
 			return err
 		}
 	}
 	if a := cs.ColorAtlas; a != nil && a != r.atlases[1] {
 		r.color = texture{}
-		if err := r.syncAtlas(&r.color, a, formatR8G8B8A8Unorm); err != nil {
+		if err := r.syncAtlas(&r.color, a, nil, formatR8G8B8A8Unorm); err != nil {
 			return err
 		}
 	}
