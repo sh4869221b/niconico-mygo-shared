@@ -61,7 +61,7 @@ def run(fps,rate,mode,variant,method):
         if r.stderr:print("warning",name,r.returncode,r.stderr.decode("utf-8","replace")[:1200],flush=True)
         data=json.loads(r.stdout)
         frames=data["frames"]
-        hits=[[z["Stage"],z["OverlayMS"],int(z["Media"]//1000000),z["Count"],z["Glyphs"],int(z["Built"]-z["Start"]),z["FlowHits"],z["FixedHits"]] for z in frames if z["Stage"]==1 and 1300e6<=z["Media"]<4500e6]
+        hits=[[z["Stage"],z["OverlayMS"],int(z["Media"]//1000000),z["Count"],z["Glyphs"],int(z["Built"]-z["Start"]),z["FlowHits"],z["FixedHits"],*z.get("Cost",[])] for z in frames if z["Stage"]==1 and 1300e6<=z["Media"]<4500e6]
         print("flow",name,json.dumps(hits,separators=(",",":")),flush=True)
         def report(z):
             if not z:return []
