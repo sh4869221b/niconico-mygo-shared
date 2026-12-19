@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 16
     steps:
@@ -29,12 +29,15 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $tool = Join-Path $env:RUNNER_TEMP 'PresentMon.exe'
-          Invoke-WebRequest 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe' -OutFile $tool
-          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $tool).Hash
-          if ($hash -ne '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a') { throw 'Unexpected PresentMon digest' }
+          if ($env:RUNNER_ARCH -eq 'X64') {
+            $tool = Join-Path $env:RUNNER_TEMP 'PresentMon.exe'
+            Invoke-WebRequest 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe' -OutFile $tool
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $tool).Hash
+            if ($hash -ne '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a') { throw 'Unexpected PresentMon digest' }
+          }
           $harness = Join-Path $PWD 'tools/cadence'
           foreach ($entry in @('v0.2.0','v0.2.1')) {
+            if ($entry -eq 'v0.2.0' -and $env:RUNNER_ARCH -ne 'X64') {continue}
             $dir = Join-Path $env:RUNNER_TEMP $entry
             $src = Join-Path $dir 'source'
             git worktree add --detach $src $entry
@@ -45,6 +48,12 @@ jobs:
             go build -mod=readonly -buildvcs=false -overlay "$dir/overlay.json" -tags mygo_noinspector,mygo_nowebview,mygo_measure58 -o "$dir/sharedOverlayTiming.exe" "$harness/main_windows.go"
             if ($LASTEXITCODE) { throw 'Timing build failed' }
             Pop-Location
-            python "$harness/display.py" "$dir/sharedOverlayTiming.exe" $entry $tool
+            if ($env:RUNNER_ARCH -eq 'X64') {
+              python "$harness/display.py" "$dir/sharedOverlayTiming.exe" $entry $tool
+              if ($LASTEXITCODE) { throw 'Sampling failed' }
+            }
+            if ($entry -eq 'v0.2.1') {
+              python "$harness/arm.py" "$dir/sharedOverlayTiming.exe" $entry
+            }
             if ($LASTEXITCODE) { throw 'Sampling failed' }
           }

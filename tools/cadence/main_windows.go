@@ -90,6 +90,7 @@ func main() {
 	frequency := counter(freq)
 	rate, err := strconv.ParseFloat(os.Args[2], 64)
 	mode := os.Args[4]
+	video.MotionMode = mode
 	if err != nil {
 		panic(err)
 	}
@@ -166,7 +167,7 @@ func main() {
 				return
 			}
 			if !initialized && ((mode == "direct" || mode == "pref") ||
-				((mode == "playing" || mode == "later" || mode == "both") && stream.Position() >= 750*time.Millisecond) ||
+				((mode == "playing" || mode == "later" || mode == "both" || mode == "default" || mode == "before" || mode == "twice" || mode == "plain") && stream.Position() >= 750*time.Millisecond) ||
 				(mode == "after" && !stream.Preparing())) {
 
 				if err := stream.TrySetRate(float64(rate)); err != nil {
@@ -177,6 +178,13 @@ func main() {
 				if mode == "pref" || mode == "both" {
 					stream.SetRate(rate)
 				}
+				if mode == "twice" {
+					if err := stream.TrySetRate(rate); err != nil {
+						fail = err
+						stop()
+						return
+					}
+				}
 				initialized = true
 			}
 			r := ui.Rect{}
@@ -186,6 +194,12 @@ func main() {
 			delay, hz := c.MotionRequest()
 			records = append(records, point{NativeRate: video.MotionRate, DefaultRate: video.MotionDefaultRate, NativePaused: video.MotionPaused, Seeking: video.MotionSeeking, NativeReady: video.MotionReady, Preparing: stream.Preparing(), Start: start, Requested: int64(delay), Hz: hz, Width: r.W, Media: int64(p), PTS: lastPTS, Rate: stream.Rate(), Buffer: stream.Buffering(), Glyph: -10000, X: -10000})
 			last = &records[len(records)-1]
+			if mode == "plain" {
+				if p >= 4500*time.Millisecond {
+					stop()
+				}
+				return
+			}
 			overlay.Draw(c, r, cues, ms, nil)
 			last.Count = len(overlay.Active)
 			for i := range overlay.Active {
@@ -217,6 +231,9 @@ func main() {
 	ui.ObserveMotion(nil)
 	if active != nil {
 		active.Close()
+	}
+	if video.MotionStatus != 0 {
+		fmt.Fprintf(os.Stderr, "default %08x ", video.MotionStatus)
 	}
 	if fail != nil {
 		fmt.Fprintln(os.Stderr, "playback:", fail)

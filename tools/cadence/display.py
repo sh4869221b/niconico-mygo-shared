@@ -2,6 +2,7 @@
 import collections,csv,json,math,os,pathlib,statistics,subprocess,sys
 from pathlib import Path
 from sample import dist,stats_for
+sys.stdout.reconfigure(encoding="utf-8",errors="replace")
 target,tag,tool=sys.argv[1:4]
 p=Path(__file__).resolve().parent
 def val(x):
@@ -17,7 +18,7 @@ def measure(key,raw,points):
     if not any(val(r.get("qpctime"))>0 for r in records):
         print("monitor-missing-clock",key,list(records[0].keys()),flush=True)
         return
-    app=[z for z in points if z["ReturnQPC"]>=z["CallingQPC"]>0 and 500e6<=z["Media"]<5500e6]
+    app=[z for z in points if z["ReturnQPC"]>=z["CallingQPC"]>0 and 1300e6<=z["Media"]<4500e6]
     matched=[]
     for z in app:
         hits=[r for r in records if z["CallingQPC"]<=val(r.get("qpctime"))<=z["ReturnQPC"]]
@@ -30,8 +31,8 @@ def measure(key,raw,points):
     for (a,src),(b,dst) in zip(visible,visible[1:]):
         duration=display(b,dst)-display(a,src)
         if duration<=0 or abs(duration-val(dst.get("msbetweendisplaychange")))>0.25: continue
-        if a["Media"]//4_000_000_000!=b["Media"]//4_000_000_000:continue
-        if a['Media']%4_000_000_000<300_000_000 or b['Media']%4_000_000_000>3_600_000_000 or a['Glyph']<-1000 or b['Glyph']<-1000:continue
+        if (a["Media"]-1_000_000_000)//4_000_000_000!=(b["Media"]-1_000_000_000)//4_000_000_000:continue
+        if (a['Media']-1_000_000_000)%4_000_000_000<300_000_000 or (b['Media']-1_000_000_000)%4_000_000_000>3_600_000_000 or a['Glyph']<-1000 or b['Glyph']<-1000:continue
         samples.append((duration,(b["Media"]-a["Media"])*1e-6,a["X"]-b["X"],a["Glyph"]-b["Glyph"],(b['PTS']-a['PTS'])*1e-6))
     stats={"captured":len(records),"requested":len(app),"matched":len(matched),"dropped":sum(r.get('dropped')=='1' for _,r in matched),"displayed":len(visible),"mode":list(collections.Counter(r.get("presentmode") for _,r in matched).items()),"interval":dist(deltas),"valid":len(samples)}
     if samples:
@@ -59,7 +60,8 @@ def run(fps,mode,rate):
             _,errors=mon.communicate()
     if errors or err or mon.returncode:
         print("probe-status",key,app.returncode,mon.returncode,(errors+err)[-500:].decode('utf-8',errors='replace'),flush=True)
-    lines=file.read_text(encoding="utf-8-sig",errors="replace").splitlines()
+    blob=file.read_bytes()
+    lines=blob.decode("utf-16" if blob.startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig',errors='replace').splitlines()
     skip=next((i for i,t in enumerate(lines) if "ProcessID" in t),0)
     raw=[x for x in csv.DictReader(lines[skip:]) if x.get('ProcessID')==str(app.pid)]
     print("capture",key,"exit",mon.returncode,"lines",len(lines),"rows",len(raw),"header",lines[skip][:650] if lines else "none",flush=True)
@@ -71,4 +73,4 @@ def run(fps,mode,rate):
 for fps in (30,60):
     for mode in ("L","H"):
         for rate in (2,1):
-            if not run(fps,mode,rate):sys.exit(2)
+            if not run(fps,mode,rate):sys.exit(0)

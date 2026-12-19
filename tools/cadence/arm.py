@@ -1,6 +1,7 @@
 from sample import dist
 from pathlib import Path
 import subprocess,json,sys
+sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 player,version=sys.argv[1:3]
 def run(fps,method,rate,mode="L"):
     arg=[player,str(Path(__file__).parent/(str(fps)+".mp4")),str(rate),mode,method]
@@ -22,7 +23,9 @@ def run(fps,method,rate,mode="L"):
             report['build']=dist([(b['Start']-a['Start'])/1e6 for a,b in zip(seq,seq[1:])])
         print("native",label,json.dumps(report,separators=(',',':')),flush=True)
     except Exception as e:print("error",label,e)
-for method in ("direct","playing","after","later","pref","both"):run(30,method,2)
-for rate in (1,1.5,2):run(60,"later",rate)
-run(60,"pref",2)
-run(60,"later",2,"H")
+
+for method in ("later","twice","before","default","both","plain"):run(30,method,2)
+for method in ("later","default","both"):run("30a",method,2)
+for method in ("later","default","both"):
+    for rate in (.75,1,1.5,2):run(60,method,rate)
+run(60,"default",2,"H")

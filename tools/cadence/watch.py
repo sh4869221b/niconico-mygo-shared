@@ -72,6 +72,15 @@ video="mygo/ui/video/mf_windows.go"
 src=(base/video).read_text(encoding="utf-8")
 token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"
 assert src.count(token)==1
+src=src.replace("result := callSetDouble(e.engine, engineSetPlaybackRate, r)","""
+ if MotionMode=="before" {
+  MotionStatus=uint32(callSetDouble(e.engine,engineSetDefaultRate,r))
+ }
+ result := callSetDouble(e.engine, engineSetPlaybackRate, r)
+ if !failed(result) && MotionMode=="default" {
+  MotionStatus=uint32(callSetDouble(e.engine,engineSetDefaultRate,r))
+ }
+ """)
 put(video,src.replace(token,token+"""
  MotionRate=callGetDouble(e.engine,23)
  MotionDefaultRate=callGetDouble(e.engine,21)
@@ -82,5 +91,7 @@ put(video,src.replace(token,token+"""
 var MotionRate,MotionDefaultRate float64
 var MotionPaused,MotionSeeking bool
 var MotionReady uintptr
+var MotionMode string
+var MotionStatus uint32
 """)
 (out/'overlay.json').write_text(json.dumps({"Replace":over}))
