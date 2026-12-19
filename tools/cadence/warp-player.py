@@ -1,4 +1,4 @@
-"""Test explicit WARP in one executable per pinned player, switching only the text batch cutoff."""
+"""Test explicit WARP in one executable per pinned player, with a 1024-glyph floor and a limited number of splits."""
 import json
 import sys
 from pathlib import Path
@@ -22,12 +22,16 @@ gpu=root/"mygo/internal/gpu"
 d=gpu/"d3d11"
 change(d/"shared.go", "var newDevice = device.Acquire\n", "var newDevice = device.AcquireWARP\n")
 change(gpu/"gpu.go","type Builder struct {","type Builder struct {\n KeepTextRuns bool")
-change(gpu/"gpu.go","fits := area <= joinArea","""fits := area <= joinArea
- if b.KeepTextRuns && bt.Count>=8 && (bt.Class==ClassGlyph || bt.Class==ClassSubpixel){
-    fits=false
- }""")
-change(d/"d3d11.go","r.b.Classes = true",'''r.b.Classes = true
- r.b.KeepTextRuns = r.warp && os.Getenv("MEASURE_RUNS")=="keep"''')
+change(gpu/"gpu.go","bt := &b.Batches[n-1]\n\t// The pixels","""bt := &b.Batches[n-1]
+ if b.KeepTextRuns && n<1024 && bt.Count>=8 && (bt.Class==ClassGlyph || bt.Class==ClassSubpixel){
+   b.joinSmall=false
+   return
+ }
+ // The pixels""")
+change(d/"d3d11.go","s = b.Build(s, r.imageView)",'''b.KeepTextRuns=keep && r.warp && b==&r.b && len(s.Glyphs)>=1024
+ s = b.Build(s, r.imageView)''')
+change(d/"d3d11.go","var MotionWarp bool",'''var MotionWarp bool
+var keep = os.Getenv("MEASURE_RUNS")=="keep"''')
 change(d/"d3d11.go","DrawEnd=time.Now()","DrawEnd=time.Now(); MotionBatches=len(r.b.Batches)")
 change(d/"d3d11.go","var MotionWarp bool","var MotionWarp bool\nvar MotionBatches int")
 change(root/"mygo/ui/motion_windows.go","func SoftwareRenderer()","func MotionBatches()int{return d3d11.MotionBatches}\nfunc SoftwareRenderer()")

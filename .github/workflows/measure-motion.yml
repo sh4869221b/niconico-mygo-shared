@@ -30,7 +30,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Counterbalance three builds and measure high density with and without presentation sampling
+      - name: Compare bounded WARP text batches in a single binary on both application tags
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -46,15 +46,17 @@ jobs:
             if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
             $players = @()
             if (!(Select-String -Quiet -SimpleMatch 'github.com/sh4869221b/niconico-mygo-shared v0.2.3' -Path "$local/go.mod")) {throw 'Baseline changed'}
-            foreach ($entry in @('v0.2.3','v0.2.4','05a0070aa797b78baefb3767327734e4462f9318')) {
+            foreach ($entry in @('05a0070aa797b78baefb3767327734e4462f9318')) {
               $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
               $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
               git worktree add --detach $src $entry
               if ($LASTEXITCODE) {throw 'Cannot stage reference'}
-              $expected = if ($entry -eq 'v0.2.3') {'683b60690f7e1600faccb1fa3ec99dc32e5b8065'} elseif ($entry -eq 'v0.2.4') {'91dc1b07ec3b11f1234ae5c8053578bfd93eddd4'} else {'05a0070aa797b78baefb3767327734e4462f9318'}
+              $expected = '05a0070aa797b78baefb3767327734e4462f9318'
               if ((git -C $src rev-parse HEAD) -ne $expected) {throw 'Library tag changed'}
               python "$harness/player.py" $app $local $src $dir
               if ($LASTEXITCODE) {throw 'Trace setup failed'}
+              python "$harness/warp-player.py" $src $dir
+              if ($LASTEXITCODE) {throw "WARP test overlay failed"}
               Push-Location $local
               $modfile = Join-Path $dir player.mod
               Copy-Item go.mod $modfile
@@ -67,7 +69,7 @@ jobs:
               if ($LASTEXITCODE) {throw 'Timing build failed'}
               if ((git status --porcelain)) {throw 'Unexpected consumer change'}
               Pop-Location
-              $players += @("$dir/releasePlayerProbe.exe",$entry)
+              $players += @("$dir/releasePlayerProbe.exe","regular","$dir/releasePlayerProbe.exe","keep")
             }
             python "$harness/run-player.py" $app $env:RUNNER_ARCH @players
             if ($LASTEXITCODE) {throw 'Playback probe failed'}
