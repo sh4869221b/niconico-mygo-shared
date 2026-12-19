@@ -182,3 +182,36 @@ func BenchmarkFixedReservation(b *testing.B) {
 		})
 	}
 }
+
+// Redraw the same captions after layout, glyph images and scene storage
+// have warmed up. Include short captions as a control for the common path.
+func BenchmarkFixedRedraw(b *testing.B) {
+	for _, tc := range []struct{ name, body string }{
+		{"Short", "短いコメント"},
+		{"Spaced", "左" + strings.Repeat("　", 78) + "右"},
+		{"Wide", strings.Repeat("花月雪星", 25)},
+		{"Lyrics", strings.Repeat("夏の空と夜風の音を聞いた\n", 6) + "終"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			rows := make([]timedComment, 160)
+			for i := range rows {
+				rows[i] = timedComment{Body: tc.body, VposMs: 1000, Commands: []string{[]string{"ue", "shita"}[i%2]}}
+			}
+			cues := makeDanmakuCues(rows)
+			var d Overlay
+			rec := ui.NewRecorder(func(c *ui.Context) {
+				d.Draw(c, ui.Rect{W: 960, H: 540}, cues, 1700, nil)
+			}, ui.RecorderOptions{Width: 960, Height: 540})
+			defer rec.Close()
+			if len(rec.Frame(0).Glyphs) == 0 || len(d.Active) != len(rows) {
+				b.Fatal("empty or incomplete burst")
+			}
+			b.ReportAllocs()
+			var glyphs int
+			for i := 1; b.Loop(); i++ {
+				glyphs = len(rec.Frame(time.Duration(i) * time.Second / 60).Glyphs)
+			}
+			b.ReportMetric(float64(glyphs), "glyphs")
+		})
+	}
+}

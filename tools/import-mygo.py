@@ -12,9 +12,11 @@ TREE = "af9b08c80cb5e5f33319166aaf3b56739bba7386"
 SKIP = {".bun-version", ".gitattributes", ".gitignore", "AGENTS.md", "README.md",
         "bun.lock", "go.mod", "mise.toml", "package.json", "tsconfig.json"}
 ROOT = Path(__file__).resolve().parents[1] / "mygo"
-PATCHES = ("windows-rate.patch", "windows-buffering.patch", "label-scratch.patch")
+PATCHES = ("windows-rate.patch", "windows-buffering.patch",
+           "label-scratch.patch", "long-label.patch")
 PATCH_FILES = ("ui/video/mf_windows.go", "ui/video/mf_rate_windows_test.go",
-               "internal/text/label.go", "internal/text/label_test.go")
+               "internal/text/label.go", "internal/text/label_test.go",
+               "ui/runtime.go", "ui/text_label.go", "ui/text_label_test.go")
 ADDED_TEST = "ui/video/mf_buffering_windows_test.go"
 
 

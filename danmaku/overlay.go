@@ -200,8 +200,8 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 		}
 	}
 	if adjustment >= fixedGlyphMinimum || d.glyphEstimate > 0 && changed {
-		// LabelPainter can briefly need both passes for a 64-glyph
-		// scratch buffer before it drops spaces from the final scene.
+		// Leave room for both passes of a typical label, even where
+		// clipping removes one pass. Longer labels grow as needed.
 		d.glyphEstimate = min(burstGlyphLimit, d.glyphEstimate+adjustment+2*64)
 	}
 	clear(held)

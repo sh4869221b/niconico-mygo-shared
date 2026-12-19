@@ -3,10 +3,12 @@ package ui
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/scene"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/text"
 )
 
 func TestLabelLayoutSurvivesEvictionAndChecksParams(t *testing.T) {
@@ -140,5 +142,46 @@ func TestLabelPainterKeepsOrderAcrossClipsAndOtherPaints(t *testing.T) {
 	dirty = true
 	if got := rec.Frame(2 * time.Second / 60); !slices.Equal(got.Glyphs, want) {
 		t.Fatal("a previous scene affected label glyphs")
+	}
+}
+
+func TestLongLabelPainter(t *testing.T) {
+	for _, n := range []int{15, 64, 65, 128, 255, 256, 257} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			content := strings.Repeat("W", n)
+			// Each line end counts the visible glyphs on all previous lines too.
+			if n >= 255 {
+				content = content[:127] + "\n" + content[127:]
+			}
+			font := Font{Family: "Arial", Size: 12}
+			fill, stroke := RGB(20, 45, 250), NewTextStroke(1, RGB(4, 2, 0))
+			cached, hit := false, false
+			rec := NewRecorder(func(c *Context) {
+				labels := c.TextLabels()
+				Box(c).Fill().Draw(func(p *Painter, r Rect) {
+					l := p.rt.text.Layout(text.Params{Text: content, Style: font.style(), KeepSpaces: true})
+					group := labels.Painter(p)
+					if cached {
+						hit = group.paintCachedLabel(l, r, fill, stroke)
+					}
+					if !hit {
+						p.textForeground(l, r.X, r.Y, fill, textStyle{size: font.Size, strokeWidth: stroke.width, strokeColor: stroke.color}, nil)
+					}
+				})
+			}, RecorderOptions{Width: 6000, Height: 80})
+			defer rec.Close()
+			want := slices.Clone(rec.Frame(0).Glyphs)
+			if len(want) == 0 {
+				t.Skip("no system font")
+			}
+			cached = true
+			got := rec.Frame(time.Second / 60)
+			if hit != (n <= 255) {
+				t.Fatalf("cached %t at %d glyphs, scene %d", hit, n, len(got.Glyphs))
+			}
+			if !slices.Equal(got.Glyphs, want) {
+				t.Fatal("glyph order or placement changed")
+			}
+		})
 	}
 }

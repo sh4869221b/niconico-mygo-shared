@@ -1,0 +1,71 @@
+diff --git a/mygo/ui/runtime.go b/mygo/ui/runtime.go
+index 0d54956..a15630c 100644
+--- a/mygo/ui/runtime.go
++++ b/mygo/ui/runtime.go
+@@ -145,0 +146 @@ type engine struct {
++	labelScratch    []text.LabelGlyph
+diff --git a/mygo/ui/text_label.go b/mygo/ui/text_label.go
+index 6c75b88..6848298 100644
+--- a/mygo/ui/text_label.go
++++ b/mygo/ui/text_label.go
+@@ -169 +169,9 @@ func (labels *LabelPainter) paintCachedLabel(l *text.Layout, r Rect, fill Color,
+-	scratch := &labels.scratch
++	scratch := labels.scratch[:]
++	if len(l.Runes) > len(scratch) {
++		// Reuse one larger buffer on this view's UI thread. Its entries
++		// hold no text or font pointers. Each line end must fit in a byte.
++		if p.rt.labelScratch == nil {
++			p.rt.labelScratch = make([]text.LabelGlyph, math.MaxUint8)
++		}
++		scratch = p.rt.labelScratch
++	}
+diff --git a/mygo/ui/text_label_test.go b/mygo/ui/text_label_test.go
+index 1f10f60..2b60fc0 100644
+--- a/mygo/ui/text_label_test.go
++++ b/mygo/ui/text_label_test.go
+@@ -5,0 +6 @@ import (
++	"strings"
+@@ -9,0 +11 @@ import (
++	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/text"
+@@ -144,0 +147,41 @@ func TestLabelPainterKeepsOrderAcrossClipsAndOtherPaints(t *testing.T) {
++
++func TestLongLabelPainter(t *testing.T) {
++	for _, n := range []int{15, 64, 65, 128, 255, 256, 257} {
++		t.Run(strconv.Itoa(n), func(t *testing.T) {
++			content := strings.Repeat("W", n)
++			// Each line end counts the visible glyphs on all previous lines too.
++			if n >= 255 {
++				content = content[:127] + "\n" + content[127:]
++			}
++			font := Font{Family: "Arial", Size: 12}
++			fill, stroke := RGB(20, 45, 250), NewTextStroke(1, RGB(4, 2, 0))
++			cached, hit := false, false
++			rec := NewRecorder(func(c *Context) {
++				labels := c.TextLabels()
++				Box(c).Fill().Draw(func(p *Painter, r Rect) {
++					l := p.rt.text.Layout(text.Params{Text: content, Style: font.style(), KeepSpaces: true})
++					group := labels.Painter(p)
++					if cached {
++						hit = group.paintCachedLabel(l, r, fill, stroke)
++					}
++					if !hit {
++						p.textForeground(l, r.X, r.Y, fill, textStyle{size: font.Size, strokeWidth: stroke.width, strokeColor: stroke.color}, nil)
++					}
++				})
++			}, RecorderOptions{Width: 6000, Height: 80})
++			defer rec.Close()
++			want := slices.Clone(rec.Frame(0).Glyphs)
++			if len(want) == 0 {
++				t.Skip("no system font")
++			}
++			cached = true
++			got := rec.Frame(time.Second / 60)
++			if hit != (n <= 255) {
++				t.Fatalf("cached %t at %d glyphs, scene %d", hit, n, len(got.Glyphs))
++			}
++			if !slices.Equal(got.Glyphs, want) {
++				t.Fatal("glyph order or placement changed")
++			}
++		})
++	}
++}
