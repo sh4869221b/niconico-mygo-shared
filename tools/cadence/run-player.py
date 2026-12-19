@@ -61,8 +61,8 @@ def run(fps,rate,mode,variant,method):
         if r.stderr:print("warning",name,r.returncode,r.stderr.decode("utf-8","replace")[:1200],flush=True)
         data=json.loads(r.stdout)
         frames=data["frames"]
-        traces=[[z["Stage"],z["OverlayMS"],int(z["Media"]//1000000),z["Count"],z["Glyphs"],int(z["Built"]-z["Start"]),row] for z in frames for row in (z["Repack"] or [])]
-        print("repacked",name,json.dumps(traces,separators=(",",":")),flush=True)
+        hits=[[z["Stage"],z["OverlayMS"],int(z["Media"]//1000000),z["Count"],z["Glyphs"],int(z["Built"]-z["Start"]),z["FlowHits"],z["FixedHits"]] for z in frames if z["Stage"]==1 and 1300e6<=z["Media"]<4500e6]
+        print("flow",name,json.dumps(hits,separators=(",",":")),flush=True)
         def report(z):
             if not z:return []
             ms=[x["Media"]/1e6 for x in z]
@@ -136,17 +136,18 @@ def run(fps,rate,mode,variant,method):
 def compare(fps,rate,mode,variant,reverse,offset=0):
     global player,ref
     for player,ref in (targets[offset:]+targets[:offset])[::(-1 if reverse else 1)]:
-        if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
+        if not run(fps,rate,mode,variant,"standard"):errors.append((ref,fps,rate,mode,variant))
 
-# Application order, library order and inputs fixed for this comparison.
+errors=[]
 for cycle in range(4):
-    for i,(fps,kind) in enumerate((("30hd","L"),("60hd","L"),("30hd","H"),("60hd","H"),("60hd","M"),("60hd","U"))):
+    for i,(fps,kind) in enumerate((("30hd","L"),("60hd","L"),("30hd","H"),("60hd","H"),("60hd","V"),("60hd","Q"),("60hd","G"),("60hd","E"),("60hd","D"))):
         methods=("watch",)
-        if fps=="60hd" and kind in ("H","M","U"):
+        if fps=="60hd" and kind in ("H","Q","G"):
             methods=("watch","quiet") if (cycle+i)%2==0 else ("quiet","watch")
         for method in methods:
             compare(fps,2,kind,method+str(cycle),(cycle+i+(method=="quiet"))%2==1)
-    for i,kind in enumerate(("L","H","M","U")):
+    for i,kind in enumerate(("L","H","V","Q","G","E","D")):
         compare("60hd",1,kind,"watch"+str(cycle),(cycle+i)%2==1)
 for fps in ("30hd","60hd"):
     compare(fps,2,"L","seek",fps=="30hd")
+if errors:print("diagnosis errors",json.dumps(errors),flush=True);sys.exit(2)
