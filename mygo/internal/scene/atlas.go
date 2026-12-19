@@ -44,8 +44,8 @@ func NewAtlas(bpp, w, h int) *Atlas {
 	return &Atlas{BPP: bpp, W: w, H: h, Pix: make([]byte, w*h*bpp), gen: 1, top: h}
 }
 
-// Generation changes when the atlas is resized, reset or repacked, which
-// makes renderers create a new texture and upload all of it.
+// Generation changes when the atlas is resized, reset or repacked.
+// Renderers must then upload the full atlas.
 func (a *Atlas) Generation() uint64 { return a.gen }
 
 // Version increases with every change.
