@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==3 and [t[1] for t in targets[:2]]==['v0.2.0','v0.2.2'] and len(targets[2][1])==40
+assert len(targets)==2 and targets[0][1]=='v0.2.0' and len(targets[1][1])==40
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -120,12 +120,12 @@ def compare(fps,rate,mode,variant,reverse,offset=0):
         if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
         if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
 
-for cycle in range(3):
-    for fps in ((30,60) if cycle!=1 else (60,30)):
-        for j,mode in enumerate(("L","H","W","J","R")):
-            reverse=(cycle+j+int(fps==60))%2==1
-            compare(fps,2,mode,"watch"+str(cycle),reverse,(cycle+j)%3)
-            if cycle==0 and mode in ("L","H","W","J","R"):
-                compare(fps,1,mode,"watch"+str(cycle),not reverse)
-for fps in (30,"30a"):
-    compare(fps,2,"L","seek",fps==30)
+
+# Repeat the low-displacement case and the mixed burst at both rates.
+# Only the x64 display could match the presented IDs in the reference run.
+assert platform=="X64"
+conditions=[(1,'W'),(2,'H'),(2,'W'),(1,'H')]
+for cycle in range(8):
+    shift=(cycle//2)%len(conditions)
+    for rate,mode in conditions[shift:]+conditions[:shift]:
+        compare(60,rate,mode,"watch"+str(cycle),(cycle+conditions.index((rate,mode)))%2==1)
