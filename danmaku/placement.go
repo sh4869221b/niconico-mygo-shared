@@ -289,9 +289,10 @@ func (p *placement) collectConflicts(cues []Cue, i, end, next int, width, height
 	c := &p.boxes[i]
 	margin := max(4, height/30)
 	if c.position == Scroll {
+		// Merge fixed groups before the usually larger moving sets.
+		p.fixed.collect(p, *c, end, width, margin)
 		p.moving[0].collect(p, cues, i, width, LabelWidthAllowance, false)
 		p.moving[1].collect(p, cues, i, width, margin, true)
-		p.fixed.collect(p, *c, end, width, margin)
 		return
 	}
 
@@ -299,9 +300,14 @@ func (p *placement) collectConflicts(cues []Cue, i, end, next int, width, height
 	// other at every width. Only reuse normal entrances: priority
 	// reservations have a different cutoff for moving predecessors.
 	reuse := end == i && i > 0 && i == next
+	sameWidth := reuse && p.boxes[i-1].Width == c.Width
 	more := end == i && i+1 < len(cues) && cues[i+1].Style.Position != Scroll &&
 		cues[i+1].Start == c.Start && cues[i+1].End == c.End
 	if more {
+		// A different crossing can uncover a gap that did not fit.
+		if !reuse || len(p.scrolling.roots) > 0 && !sameWidth {
+			p.noFit = [2]float32{}
+		}
 		p.fixedNext = i + 1
 	}
 	if reuse {
@@ -314,7 +320,7 @@ func (p *placement) collectConflicts(cues []Cue, i, end, next int, width, height
 	}
 
 	// Equal widths also meet exactly the same scrolling labels.
-	if reuse && len(p.scrolling.roots) > 0 && p.boxes[i-1].Width == c.Width {
+	if sameWidth && len(p.scrolling.roots) > 0 {
 		p.withPaths.add(p.boxes[i-1].band, 1)
 		p.edges = append(p.edges, p.withPaths...)
 		return
@@ -356,15 +362,16 @@ type overlapEdge struct {
 // Keep room for the outline if possible, then retry without margins.
 func (p *placement) chooseY(h, height float32, pos Position) float32 {
 	limit := height - h
-	// Common-center reservations only add coverage until the next
-	// restart. After both gap searches fail, a label at least as tall
-	// can go straight to overflow. Keep the two directions separate
-	// because reflecting float32 coordinates can round the gap.
+	// Within a common-center burst or a fixed run with unchanged
+	// crossings, coverage only grows. After both searches fail, a
+	// label at least as tall can go straight to overflow. Reflection
+	// can round the gap, so remember the two directions separately.
+	monotonic := p.burst || p.fixedNext != 0
 	side := 0
 	if pos == Bottom {
 		side = 1
 	}
-	if p.burst && p.noFit[side] > 0 && h >= p.noFit[side] {
+	if monotonic && p.noFit[side] > 0 && h >= p.noFit[side] {
 		return p.leastOverlap(h, limit)
 	}
 	for _, gap := range [...]float32{2 * max(1, height/280), 0} {
@@ -388,7 +395,7 @@ func (p *placement) chooseY(h, height float32, pos Position) float32 {
 			return y
 		}
 	}
-	if p.burst {
+	if monotonic {
 		p.noFit[side] = h
 	}
 	return p.leastOverlap(h, limit)

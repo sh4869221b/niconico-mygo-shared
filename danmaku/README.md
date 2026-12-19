@@ -156,3 +156,7 @@ CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^Bench
 ```sh
 CGO_ENABLED=0 GOWORK=off GOMAXPROCS=2 go test ./danmaku -run '^$' -bench '^Benchmark(DanmakuSeekLanes|OverlayRebuild|FixedReservation)$' -benchtime=400ms -count=9 -benchmem
 ```
+
+縦方向の境界を合計するときは、小さいグループを先に処理し、横移動の大きな範囲を繰り返しコピーする量を抑えます。同時に入る固定コメントでは、交差する範囲が減らない間に限り、すでに収まらなかった高さ以上の行を直接、重なりの少ない位置に置きます。幅が変わって移動コメントの通り道から外れる場合は空きを調べ直します。
+
+e13fe93 と交互に 11 セット計測しました。上のコマンドで 500 ms ずつ測った 10 ms 間隔の配置は 1.86 → 1.75 ms、シーク時の再構築は 1.21 → 1.21 ms でした。前節の固定 4,200 件を 12 回ずつ測ると、上固定は 5.62 → 4.15 ms、上下交互は 13.07 → 10.91 ms、幅 7 種類は 9.97 → 10.08 ms でした。いずれも中央値です。
