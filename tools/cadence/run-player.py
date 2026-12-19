@@ -62,6 +62,7 @@ def run(fps,rate,mode,variant,method):
             costs["gap"]=dist([(y["Start"]-x["Submit"])/1e6 for x,y in zip(timed,timed[1:]) if x["Submit"]>=x["Start"]])
             costs["glyphs"]=dist([z["Glyphs"]for z in timed])
             costs["types"]=[dist(v) for v in zip(*(z["Counts"]for z in matched))]
+            costs["points"]=[[z["OverlayMS"],z["Glyphs"],*map(lambda ns:round(ns/1e6,2),stamps[z["DrawBegin"]]),z["Counts"][5],z["Counts"][6]] for z in matched]
             print("phase",name,json.dumps(costs,separators=(",",":")),flush=True)
             stats["warp"]=list(set(z["Software"] for z in timed if z["ReturnQPC"]>0))
             changes=[]
@@ -84,7 +85,7 @@ def run(fps,rate,mode,variant,method):
         print("error",name,str(e),flush=True)
         return False
 for cycle in range(3):
-    for mode in ("L","M","H","R"):
-        methods=["standard","transparent","endpoints"]
+    for mode in ("L","P","M","H","R"):
+        methods=["standard","tight","split"]
         for method in methods[cycle:]+methods[:cycle]:
             if not run(60,2,mode,"watch"+str(cycle),method):sys.exit(2)
