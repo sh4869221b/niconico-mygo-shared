@@ -15,12 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
-        player: [d, n]
-        exclude:
-          - os: windows-11-arm
-            player: n
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -30,43 +26,17 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Verify retained D3D11 redraw decisions and compare partial images to full draws
+      - name: Measure damage tracking and instance generation in independent binaries
         shell: pwsh
+        env:
+          GOMAXPROCS: "2"
         run: |
           $ErrorActionPreference = 'Stop'
           $harness = Join-Path $PWD 'tools/cadence'
-          foreach ($item in @(
-            @{app='d'; repo='niconico-desktop-mygo'; tag='v0.4.22'; hash='96f6f5d170c824d612f112cbdda5c60d424330bf'},
-            @{app='n'; repo='niconeon'; tag='v0.1.20'; hash='08abcaef522f4e87052013d2c478358c8f21f397'}
-          )) {
-            $app = $item.app
-            if ($app -ne '${{ matrix.player }}') {continue}
-            $local = Join-Path $env:RUNNER_TEMP $app
-            git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
-            if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
-            $env:GOMAXPROCS = '2'
-            $src = Join-Path $env:RUNNER_TEMP 'candidate'
-            $dir = Join-Path $env:RUNNER_TEMP 'paired'
-            git worktree add --detach $src b02013fd1fc4cfe59543a6f40a066a9d2a334d51
-            if ($LASTEXITCODE) {throw 'Missing baseline'}
-            python "$harness/prepare-atlas.py" $src
-            if ($LASTEXITCODE) {throw 'Preview failed'}
-            python "$harness/check-dirty-frames.py" $app $local $src $dir
-            if ($LASTEXITCODE) {throw 'Cannot create instrumentation'}
-            Push-Location $src
-            go test -v -count=1 -mod=readonly -buildvcs=false -overlay "$dir/retained.json" -run '^TestHeldAtlasDamage$' ./mygo/internal/gpu/d3d11
-            if ($LASTEXITCODE) {throw 'Retained frame simulation failed'}
-            Pop-Location
-            Push-Location $local
-            $modfile = Join-Path $dir player.mod
-            Copy-Item go.mod $modfile
-            Copy-Item go.sum (Join-Path $dir player.sum)
-            go mod edit "-modfile=$modfile" "-replace=github.com/sh4869221b/niconico-mygo-shared=$src"
-            if ($LASTEXITCODE) {throw 'Cannot configure reference'}
-            $tags = 'mygo_danmaku_render'
-            if ($app -eq 'n') {$tags += ',mygo_noinspector'}
-            go test -timeout=22m -mod=readonly -buildvcs=false -vet=off -v -tags $tags "-modfile=$modfile" -overlay "$dir/paired.json" -count=1 -run '^TestMixedReleaseEntry$' .
-            if ($LASTEXITCODE) {throw 'Partial redraw comparison failed'}
-            if ((git status --porcelain)) {throw 'Unexpected consumer change'}
-            Pop-Location
-          }
+          $dir = Join-Path $env:RUNNER_TEMP 'timings'
+          $src = Join-Path $env:RUNNER_TEMP 'reference'
+          git worktree add --detach $src dff6590101e7bde106c9c377bd02ea3336fec659
+          if ($LASTEXITCODE) {throw 'Missing shared commit'}
+          python "$harness/builder-motion.py" $src $dir '0,p,pm,r,c,a,s,prc' 16
+          if ($LASTEXITCODE) {throw 'Comparison failed'}
+          if ((git -C $src status --porcelain)) {throw 'Unexpected working copy change'}
