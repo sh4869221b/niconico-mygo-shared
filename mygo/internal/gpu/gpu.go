@@ -53,7 +53,7 @@ func GoBytes(name string, b []byte) string {
 }
 
 // Instance is the data of one quad, in device pixels, as the shaders read
-// it: thirteen float4s.
+// it: fourteen float4s.
 type Instance struct {
 	// Rect is x, y, width, height; Radii the corners' radii (top-left,
 	// top-right, bottom-right, bottom-left), negative for continuous
@@ -489,7 +489,14 @@ func (b *Builder) Build(s *scene.Scene, image func(*scene.Image) uintptr) *scene
 	// of large instances. Leave room for other ops, at most a quarter
 	// extra. A missed estimate only grows the slice in the usual way.
 	if n := b.planCull(s); n > max(256, cap(b.Instances)) && (s.MaskAtlas != nil || s.ColorAtlas != nil) {
-		b.Instances = make([]Instance, 0, n+min(n/4, len(s.Ops)))
+		want := n + min(n/4, len(s.Ops))
+		// A single run can gain glyphs every frame as labels enter the
+		// clip. On small increases, leave room for the following frames.
+		// Keep the first allocation and large jumps at the estimate.
+		// Cap the extra allowance at 2048 instances (448 KiB).
+		old := cap(b.Instances)
+		want = max(want, old+min(old/4, 2048))
+		b.Instances = make([]Instance, 0, want)
 	}
 	b.OpStart = slices.Grow(b.OpStart[:0], len(s.Ops)+1)
 	for i := range s.Ops {
