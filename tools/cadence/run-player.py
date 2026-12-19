@@ -3,16 +3,23 @@ from pathlib import Path
 import json,os,subprocess,sys
 from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
-player,app,ref,platform=sys.argv[1:5]
+app,platform=sys.argv[1:3]
+targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
+assert len(targets)==2 and targets[0][1]=='v0.2.0' and len(targets[1][1])==40
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
+    from collections import Counter
+    submitted=Counter(z["Last"] for z in frames if z["Last"] and z["CountHR"]==0)
     records={z['Last']:z for z in frames if z['Last']and z['CountHR']==0 and z['Submit']>=z['Start'] and 1300e6<=z['Media']<3450e6 and z['Glyph']>-1000}
+    ambiguous=sum(submitted[k]!=1 for k in records)
+    records={k:v for k,v in records.items() if submitted[k]==1}
     hits=[(e,records[e[3]]) for e in events if e[3] in records and e[0]>0]
     bounds=[(e[2]-e[0])/1e6 for e,_ in hits]
     delay=[(e[2]-z['Submit'])/1e6 for e,z in hits]
     pairs=[]
     motion=[]
+    deltas=[]
     ticks=[]
     for (e,x),(f,y) in zip(hits,hits[1:]):
         if f[3]-e[3]!=1 or x['Media']>y['Media']: continue
@@ -26,8 +33,9 @@ def observed(frames,events):
         dx=x['X']-y['X']
         actual=x['Glyph']-y['Glyph']
         motion.append([abs(captions-speed*delta),abs(dx-captions*expected),abs(actual-dx),abs(actual-speed*delta*expected)])
+        deltas.append([round(v,4) for v in (delta,(y["Media"]-x["Media"])/1e6,captions,dx,actual,(y["PTS"]-x["PTS"])/1e6,(y["Submit"]-x["Submit"])/1e6,(y["Start"]-x["Start"])/1e6,expected,(x["Requested"])/1e6,max(e[2]-e[0],f[2]-f[0])/1e6,x["OverlayMS"])])
         pairs.append(((f[2]-e[2])/1e6,(y['Media']-x['Media'])/1e6,x['Glyph']-y['Glyph'],(y['PTS']-x['PTS'])/1e6,(y['Submit']-x['Submit'])/1e6,x['X']-y['X'],y['OverlayMS']-x['OverlayMS'],(f[2]-y['Start'])/1e6))
-    return {'errors':[dist(x)for x in zip(*motion)],'missing':len(set(records)-{e[3]for e in events}),'observations':len(events),'attempts':events[-1][-1],'submissions':len(records),'matched':len(hits),'idStart':events[0][3],'idEnd':events[-1][3],'pollWidth':dist(bounds),'lag':dist(delay),'negative':sum(v<0 for v in delay),'ticks':dist(ticks),'pairs':len(pairs),'observed':[dist(x) for x in zip(*pairs)],'constant':[sum(z[k]==0 for z in pairs)for k in (2,3,6)],'first':events[6:8]}
+    return {'ambiguous':ambiguous,'deltas':deltas,'errors':[dist(x)for x in zip(*motion)],'missing':len(set(records)-{e[3]for e in events}),'observations':len(events),'attempts':events[-1][-1],'submissions':len(records),'matched':len(hits),'idStart':events[0][3],'idEnd':events[-1][3],'pollWidth':dist(bounds),'lag':dist(delay),'negative':sum(v<0 for v in delay),'ticks':dist(ticks),'pairs':len(pairs),'observed':[dist(x) for x in zip(*pairs)],'constant':[sum(z[k]==0 for z in pairs)for k in (2,3,6)],'first':events[6:8]}
 
 def run(fps,rate,mode,variant,method):
     name=f"{app}-{ref}-{fps}-{rate}-{mode}-{variant}-{method}"
@@ -61,8 +69,10 @@ def run(fps,rate,mode,variant,method):
             costs["ui"]=dist([(z["Built"]-z["Start"])/1e6 for z in timed if z["Built"]>=z["Start"]])
             costs["gap"]=dist([(y["Start"]-x["Submit"])/1e6 for x,y in zip(timed,timed[1:]) if x["Submit"]>=x["Start"]])
             costs["glyphs"]=dist([z["Glyphs"]for z in timed])
-            costs["types"]=[dist(v) for v in zip(*(z["Counts"]for z in matched))]
-            costs["points"]=[[z["OverlayMS"],z["Glyphs"],*map(lambda ns:round(ns/1e6,2),stamps[z["DrawBegin"]]),z["Counts"][5],z["Counts"][6]] for z in matched]
+            costs["bands"]={}
+            for low,high in [(1300,2100),(2100,3100),(3100,4450)]:
+                segment=[z for z in matched if low<=z["OverlayMS"]<high]
+                if segment:costs["bands"][str(low)]=[len(segment),dist([z["Glyphs"] for z in segment])[1],dist([stamps[z["DrawBegin"]][1]/1e6 for z in segment])[1]]
             print("phase",name,json.dumps(costs,separators=(",",":")),flush=True)
             stats["warp"]=list(set(z["Software"] for z in timed if z["ReturnQPC"]>0))
             changes=[]
@@ -80,12 +90,28 @@ def run(fps,rate,mode,variant,method):
             stats["clockVsOverlay"]=dist([z["Media"]/1e6-z["OverlayMS"] for z in timed])
             stats["stamps"]=dist([(b["OverlayMS"]-a["OverlayMS"])for a,b in zip(timed,timed[1:])])
             print("result",name,json.dumps(stats,separators=(",",":")),flush=True)
-        return bool(frames)
+        if not frames or r.returncode!=0:return False
+        if variant=="seek":
+            if not all(k in stages for k in ("1","2","3","4","5")):return False
+            return ref=="v0.2.0" or abs(stages["4"][4]-2)<0.15 and abs(stages["5"][4]-1)<0.15
+        return stats["frames"]>2 and abs(stages["1"][4]-rate)<0.15
     except Exception as e:
         print("error",name,str(e),flush=True)
         return False
+def compare(fps,rate,mode,variant,reverse):
+    global player,ref
+    for player,ref in targets[::(-1 if reverse else 1)]:
+        # ARM64 before the fix can freeze at an accepted speed change.
+        # Only the 1x control there is a stable release baseline.
+        if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
+        if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
+
 for cycle in range(3):
-    for mode in ("L","M","H","R"):
-        methods=["standard","compact","isolate"]
-        for method in methods[cycle:]+methods[:cycle]:
-            if not run(60,2,mode,"watch"+str(cycle),method):sys.exit(2)
+    for fps in ((30,60) if cycle!=1 else (60,30)):
+        for j,mode in enumerate(("L","M","H","R")):
+            reverse=(cycle+j+int(fps==60))%2==1
+            compare(fps,2,mode,"watch"+str(cycle),reverse)
+            if cycle==0 and mode in ("L","H"):
+                compare(fps,1,mode,"watch"+str(cycle),not reverse)
+for fps in (30,"30a"):
+    compare(fps,2,"L","seek",fps==30)
