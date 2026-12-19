@@ -252,6 +252,38 @@ func TestDanmakuLaterFixedAvoidsMoving(t *testing.T) {
 	}
 }
 
+func TestScrollMarginAfterOverflow(t *testing.T) {
+	// At 261 ms only the last predecessor is within the preferred
+	// horizontal margin. No label still blocks the unpadded path.
+	var items []plannedComment
+	for _, at := range []int64{0, 1, 2, 3, 261} {
+		items = append(items, plannedComment{Box: Box{
+			Start: at, End: at + ScrollLifetime, Width: 40, Height: 40,
+		}})
+	}
+	d, cues := measuredOverlay(640, 100, items)
+	want := individualPositions(640, 100, items)
+	for i, c := range cues {
+		got := d.placeCue(cues, i, d.MeasureCue(c), nil)
+		if got != want[i].Box {
+			t.Fatalf("row %d: indexed %+v, individual %+v", i, got, want[i].Box)
+		}
+		if i == 2 || i == 3 {
+			if next := d.placement.moving[1].next; next != i {
+				t.Fatalf("row %d: margin index stopped at %d", i, next)
+			}
+			for _, e := range d.placement.edges {
+				if e.extra != 0 {
+					t.Fatalf("row %d: merged optional bands during overflow", i)
+				}
+			}
+		}
+		if i == 4 && got.Y != 44 {
+			t.Fatalf("lost the preferred margin after overflow: y=%g", got.Y)
+		}
+	}
+}
+
 func TestScrollIndexBetweenFixedGroups(t *testing.T) {
 	const group = 64
 	items := make([]plannedComment, 2*group+2)
@@ -368,7 +400,7 @@ func TestScrollIndexRefilter(t *testing.T) {
 		cues[i].End = cues[i].Start + ScrollLifetime
 	}
 	d.placement.restart(cues, 0, true)
-	s.collect(&d.placement, cues, 0, 640, 2, false)
+	s.collect(&d.placement, cues, 0, 640, 360, 2, false)
 	if &s.clearAt[0] != events || cap(s.released[1]) == 0 || &s.released[1][:1][0] != small {
 		t.Fatal("lost compact index storage")
 	}

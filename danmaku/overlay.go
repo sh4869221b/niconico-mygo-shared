@@ -346,7 +346,7 @@ func (d *Overlay) paint(p *ui.Painter, Bounds ui.Rect) {
 func (d *Overlay) paintLabels(p *ui.Painter, r ui.Rect) {
 	labels := d.labels.Painter(p)
 	labels.ReserveGlyphs(d.glyphEstimate)
-	stroke := 2 * max(1, r.H/280)
+	stroke := strokeWidth(r.H)
 	dark, light := ui.NewTextStroke(stroke, ui.RGB(0, 0, 0)), ui.NewTextStroke(stroke, ui.RGB(255, 255, 255))
 	font := Font(0)
 	for i := range d.Active {

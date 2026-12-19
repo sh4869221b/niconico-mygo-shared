@@ -291,8 +291,8 @@ func (p *placement) collectConflicts(cues []Cue, i, end, next int, width, height
 	if c.position == Scroll {
 		// Merge fixed groups before the usually larger moving sets.
 		p.fixed.collect(p, *c, end, width, margin)
-		p.moving[0].collect(p, cues, i, width, LabelWidthAllowance, false)
-		p.moving[1].collect(p, cues, i, width, margin, true)
+		p.moving[0].collect(p, cues, i, width, height, LabelWidthAllowance, false)
+		p.moving[1].collect(p, cues, i, width, height, margin, true)
 		return
 	}
 
@@ -359,6 +359,30 @@ type overlapEdge struct {
 	delta, extra int32
 }
 
+func strokeWidth(height float32) float32 { return 2 * max(1, height/280) }
+
+// firstGap returns the first candidate top edge, which can be past
+// the last usable position. Only the padded search counts extra bands.
+func (p *placement) firstGap(h, gap float32) float32 {
+	y, depth := float32(0), int32(0)
+	for _, e := range p.edges {
+		if gap == 0 && e.delta == 0 {
+			continue
+		}
+		if depth == 0 && y+h+gap <= e.Y {
+			break
+		}
+		depth += e.delta
+		if gap != 0 {
+			depth += e.extra
+		}
+		if depth == 0 {
+			y = max(y, e.Y+gap)
+		}
+	}
+	return y
+}
+
 // Keep room for the outline if possible, then retry without margins.
 func (p *placement) chooseY(h, height float32, pos Position) float32 {
 	limit := height - h
@@ -374,24 +398,8 @@ func (p *placement) chooseY(h, height float32, pos Position) float32 {
 	if monotonic && p.noFit[side] > 0 && h >= p.noFit[side] {
 		return p.leastOverlap(h, limit)
 	}
-	for _, gap := range [...]float32{2 * max(1, height/280), 0} {
-		y, depth := float32(0), int32(0)
-		for _, e := range p.edges {
-			if gap == 0 && e.delta == 0 {
-				continue
-			}
-			if depth == 0 && y+h+gap <= e.Y {
-				break
-			}
-			depth += e.delta
-			if gap != 0 {
-				depth += e.extra
-			}
-			if depth == 0 {
-				y = max(y, e.Y+gap)
-			}
-		}
-		if y <= limit {
+	for _, gap := range [...]float32{strokeWidth(height), 0} {
+		if y := p.firstGap(h, gap); y <= limit {
 			return y
 		}
 	}

@@ -158,7 +158,7 @@ func (s *scrollIndex) reset() {
 	*s = scrollIndex{clearAt: s.clearAt[:0], released: s.released[:0]}
 }
 
-func (s *scrollIndex) collect(p *placement, cues []Cue, i int, width, margin float32, optional bool) {
+func (s *scrollIndex) collect(p *placement, cues []Cue, i int, width, height, margin float32, optional bool) {
 	c := p.boxes[i]
 	// Rebuild from live predecessors on a backward seek or when leaving
 	// this window. Cover at least a lifetime ahead, even in a dense burst,
@@ -216,6 +216,13 @@ func (s *scrollIndex) collect(p *placement, cues []Cue, i int, width, margin flo
 			s.entering.add(prev, -1)
 			s.release(j, prev)
 		}
+	}
+	// Always advance both indexes, even during overflow. This keeps a
+	// shorter label from having to replay the whole burst. If there is
+	// already no gap for the outline, extra horizontal margins cannot
+	// open one. Neither the unpadded retry nor overflow uses them.
+	if optional && p.firstGap(c.Height, strokeWidth(height)) > height-c.Height {
+		return
 	}
 	// Merge the small suffix buckets before the whole entering set
 	// to avoid repeatedly copying that set through the scratch buffer.
