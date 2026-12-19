@@ -15,14 +15,17 @@ ROOT = Path(__file__).resolve().parents[1] / "mygo"
 PATCHES = ("windows-rate.patch", "windows-buffering.patch",
            "label-scratch.patch", "long-label.patch", "repeated-label.patch",
            "instance-capacity.patch", "atlas-growth.patch", "scrolling-label.patch",
-           "label-key.patch", "label-retry.patch", "d3d11-atlas.patch")
+           "label-key.patch", "label-retry.patch", "d3d11-atlas.patch",
+           "subpixel-damage.patch")
 PATCH_FILES = ("ui/video/mf_windows.go", "ui/video/mf_rate_windows_test.go",
                "internal/text/label.go", "internal/text/label_test.go",
                "ui/runtime.go", "ui/text_label.go", "ui/text_label_test.go",
                "internal/gpu/gpu.go", "internal/gpu/glyph_test.go",
                "internal/scene/atlas.go", "internal/scene/atlas_test.go",
-               "internal/text/raster.go", "internal/gpu/d3d11/d3d11.go")
-ADDED_TESTS = ("ui/video/mf_buffering_windows_test.go", "internal/gpu/d3d11/atlas_windows_test.go")
+               "internal/text/raster.go", "internal/gpu/d3d11/d3d11.go",
+               "internal/scene/damage.go")
+ADDED_TESTS = ("ui/video/mf_buffering_windows_test.go", "internal/gpu/d3d11/atlas_windows_test.go",
+               "internal/raster/damage_test.go")
 
 
 def apply_patches(files):
