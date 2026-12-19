@@ -14,6 +14,12 @@ def put(name,text):
 gpu="mygo/internal/gpu/d3d11/d3d11.go"
 src=(base/gpu).read_text(encoding='utf-8')
 src=src.replace("drawn, err := r.drawFrame(s)","MotionWarp=r.warp; DrawBegin=time.Now(); drawn,err:=r.drawFrame(s); DrawEnd=time.Now()")
+tag="s = b.Build(s, r.imageView)"
+assert src.count(tag)==1
+src=src.replace(tag,"""measureStart:=time.Now()
+ s = b.Build(s, r.imageView)
+ ProbeBuild=time.Since(measureStart).Nanoseconds()
+ ProbeCap,ProbeCount,ProbeBatches,ProbeOps=cap(b.Instances),len(b.Instances),len(b.Batches),len(s.Ops)""")
 tag="r.held = r.ctx1 != 0 && uint32(hr) != dxgiStatusOccluded"
 assert src.count(tag)==1
 src=src.replace("hr := presentCall(r.swapChain, sync, flags, params)","""if MotionCalling!=nil{MotionCalling()}
@@ -33,6 +39,8 @@ put(gpu,src.replace(tag,tag+'''
    observeSwap(r.swapChain)
  }
 ''')+'''
+var ProbeBuild int64
+var ProbeCap,ProbeCount,ProbeBatches,ProbeOps int
 var MotionWarp bool
 var DrawBegin,DrawEnd time.Time
 var PSync uint32
@@ -63,19 +71,17 @@ put(host,src.replace(tag,tag+'''
    for _,g:=range s.Glyphs {
      if g.Color.R==57 && g.Color.G==193 && g.Color.B==127 {x=g.X;break}
    }
-   MotionBuilt(time.Now(),x,len(s.Glyphs))
+   GlyphCapacity=cap(s.Glyphs); MotionBuilt(time.Now(),x,len(s.Glyphs))
  }
 '''))
 put("mygo/ui/motion_windows.go",'''
 package ui
 import (
   "time"
-  "os"
   "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
 )
-var DisplayDelay time.Duration
-var TrialPolicy = os.Getenv("SPEED_METHOD")
 func CompletedTimes()[][3]int64{return d3d11.MotionTimes}
+func BuildInfo()(int64,int,int,int,int){return d3d11.ProbeBuild,d3d11.ProbeCap,d3d11.ProbeCount,d3d11.ProbeBatches,d3d11.ProbeOps}
 func SoftwareRenderer()bool{return d3d11.MotionWarp}
 func Timing(t time.Time)(int64,int64){return d3d11.DrawBegin.Sub(t).Nanoseconds(),d3d11.DrawEnd.Sub(t).Nanoseconds()}
 func StartReport(t time.Time){if d3d11.MotionEpoch.IsZero(){d3d11.MotionEpoch=t}}
@@ -83,6 +89,7 @@ func CaptureMode()(uint32,int64,int64){return d3d11.PSync,d3d11.PEst,d3d11.PPeri
 func StopReport(){d3d11.StopReport()}
 func ReadReport()[][8]int64{return d3d11.ReadReport()}
 func MotionCalling(fn func()){d3d11.MotionCalling=fn}
+var GlyphCapacity int
 var MotionBuilt func(time.Time,float32,int)
 func ObserveMotion(fn func(time.Time,uint32,uint32,uint32,uint32,int64,uint32,uint32)){
  d3d11.MotionPresent=fn
@@ -98,25 +105,6 @@ func (h *Context) MotionRequest()(time.Duration,float32) {
  return at.Sub(c.now),rt.host.refreshRate()
 }
 ''')
-# Record how long an explicitly paced SurfaceFrame waited for the renderer.
-# Vary only the origin of the native player's next timer after such a wait.
-rt="mygo/ui/runtime.go"
-src=(base/rt).read_text(encoding="utf-8")
-tag='if t := rt.frameAt; !t.IsZero() {'
-assert src.count(tag)==1
-put(rt,src.replace(tag,"DisplayDelay=0; "+tag+" DisplayDelay=rt.now().Sub(t);"))
-eng="mygo/ui/engine_video.go"
-src=(base/eng).read_text(encoding="utf-8")
-tag='c.After(time.Duration(float64(d) / p.rate))'
-assert src.count(tag)==1
-put(eng,src.replace(tag,"""interval:=time.Duration(float64(d)/p.rate)
- if DisplayDelay>0 && v.preparing==nil && v.ready && !v.paused && !v.held && v.state==media.Ready {
-     switch TrialPolicy{
-     case "anchor":interval+=DisplayDelay
-     case "floor":interval=max(interval, DisplayDelay+min(interval,d/2))
-     }
- }
- c.After(interval)"""))
 video="mygo/ui/video/mf_windows.go"
 src=(base/video).read_text(encoding="utf-8")
 token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"
