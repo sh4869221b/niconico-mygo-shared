@@ -125,3 +125,75 @@ func benchmarkClippedGlyphs(b *testing.B, cold bool) {
 	b.ReportMetric(float64(cap(builder.Instances)*InstanceSize), "reserved-B")
 	b.ReportMetric(float64(len(builder.Batches)), "batches")
 }
+
+// A single glyph run can grow for many frames while the number of
+// operations (a background and the run) stays constant.
+func growingGlyphScene(n int) scene.Scene {
+	s := scene.Scene{Width: 1280, Height: 720, MaskAtlas: scene.NewAtlas(1, 128, 128),
+		Ops: []scene.Op{
+			{Kind: scene.OpFill, Rect: scene.Rect{W: 1280, H: 720}, Color: scene.Color{A: 255}},
+			{Kind: scene.OpGlyphs},
+		},
+		Glyphs: make([]scene.Glyph, n)}
+	for i := range s.Glyphs {
+		s.Glyphs[i] = scene.Glyph{X: float32(i % 1120), Y: float32(i * 31 % 640), UW: 16, VH: 32,
+			Color: scene.Color{R: uint8(i), A: 255}}
+	}
+	return s
+}
+
+func TestGrowingGlyphRun(t *testing.T) {
+	s := growingGlyphScene(5120)
+	got, want := Builder{Classes: true}, Builder{Classes: true, NoCull: true}
+	growths := 0
+	for n := 1024; n <= len(s.Glyphs); n += 64 {
+		s.Ops[1].End = int32(n)
+		before := cap(got.Instances)
+		got.Build(&s, nil)
+		want.Build(&s, nil)
+		if !slices.Equal(got.Instances, want.Instances) || !reflect.DeepEqual(got.Batches, want.Batches) {
+			t.Fatalf("changed instances or batches at %d glyphs", n)
+		}
+		if cap(got.Instances) != before {
+			growths++
+			if cap(got.Instances) > n+n/4 || before == 0 && cap(got.Instances) > n+len(s.Ops) {
+				t.Fatalf("reserved %d instances for %d glyphs", cap(got.Instances), n)
+			}
+		}
+	}
+	if growths > 10 {
+		t.Fatalf("grew the buffer %d times in 65 frames", growths)
+	}
+}
+
+func TestGrowingGlyphRunAfterJump(t *testing.T) {
+	s := growingGlyphScene(16384 + 64)
+	var b Builder
+	for _, n := range []int{1024, 16384, len(s.Glyphs)} {
+		s.Ops[1].End = int32(n)
+		previous := cap(b.Instances)
+		b.Build(&s, nil)
+		if got := cap(b.Instances); got > max(n+len(s.Ops), previous+2048) {
+			t.Fatalf("grew from %d to %d instances for %d glyphs", previous, got, n)
+		}
+	}
+}
+
+func BenchmarkGrowingGlyphRun(b *testing.B) {
+	s := growingGlyphScene(5120)
+	growths := 0
+	b.ReportAllocs()
+	for b.Loop() {
+		builder := Builder{Classes: true}
+		growths = 0
+		for n := 1024; n <= len(s.Glyphs); n += 64 {
+			s.Ops[1].End = int32(n)
+			before := cap(builder.Instances)
+			builder.Build(&s, nil)
+			if cap(builder.Instances) != before {
+				growths++
+			}
+		}
+	}
+	b.ReportMetric(float64(growths), "growths/op")
+}
