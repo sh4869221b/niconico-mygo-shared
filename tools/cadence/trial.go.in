@@ -1,0 +1,78 @@
+package danmaku
+
+import (
+	"fmt"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSharedTrace(t *testing.T) {
+	variants := strings.Split(os.Getenv("VERSIONS"), ",")
+	steps, _ := strconv.Atoi(os.Getenv("STEPS"))
+	iterations, _ := strconv.Atoi(os.Getenv("ROUNDS"))
+	if len(variants) < 2 || steps < 1 || iterations < 1 {
+		t.Fatal("missing flags")
+	}
+	for _, spec := range strings.Split(os.Getenv("CASES"), ",") {
+		name, number, _ := strings.Cut(spec, ":")
+		n, e := strconv.Atoi(number)
+		if e != nil || n < 1 {
+			t.Fatal("invalid case")
+		}
+		cues := makeDanmakuCues(motionRows(name, n))
+		func() {
+			var d Overlay
+			rect := ui.Rect{W: 960, H: 540}
+			var ms int64 = 3100
+			rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, rect, cues, ms, nil) }, ui.RecorderOptions{Width: 960, Height: 540})
+			defer rec.Close()
+			rec.Frame(0)
+			first := slices.Clone(rec.Frame(time.Second / 60).Glyphs)
+			if len(d.Active) == 0 {
+				t.Fatal("no visible labels")
+			}
+			seq := 2
+			for round := -1; round < iterations; round++ {
+				for i := 0; i < steps; i++ {
+					ms = int64(3100 + i*2000/60)
+					start := (i + round + 1) % len(variants)
+					sign := 1
+					if (i/len(variants)+round+1)%2 != 0 {
+						sign = -1
+					}
+
+					for jj := range variants {
+						id := (len(variants) + start + sign*jj) % len(variants)
+						mode, err := strconv.Atoi(variants[id])
+						if err != nil {
+							t.Fatal(err)
+						}
+						ui.MotionPolicy = mode
+						ui.MotionReplay = 0
+						ui.MotionChecks = 0
+						before := time.Now()
+						f := rec.Frame(time.Duration(seq) * time.Second / 60)
+						elapsed := time.Since(before)
+						seq++
+						if d.Last != ms {
+							t.Fatal("bad clock", ms, d.Last)
+						}
+						if jj == 0 {
+							first = append(first[:0], f.Glyphs...)
+						} else if !slices.Equal(f.Glyphs, first) {
+							t.Fatal("glyph difference", spec, round, i, mode)
+						}
+						if round >= 0 {
+							fmt.Println("STEP", spec, round, i, ms, jj, mode, len(f.Glyphs), len(d.Active), ui.MotionChecks, ui.MotionReplay, elapsed.Nanoseconds())
+						}
+					}
+				}
+			}
+		}()
+	}
+}

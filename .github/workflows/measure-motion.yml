@@ -14,16 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            player: d
-            render: default
-          - os: windows-latest
-            player: d
-            render: warp
-          - os: windows-11-arm
-            player: d
-            render: default
+        os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -35,48 +26,27 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Repeat pause-seek-resume on the same Desktop release
+      - name: Measure texture growth and repeated comments using performance counters
         shell: pwsh
+        env:
+          GOMAXPROCS: "2"
+          CASES: "short:160,same:160,mix:160,same:640,same:1500,five:1500,mix:1500,distinct:640,slow:640,wave:640,spaces:640,colours:160,fixed:1500,both:1500,sameSong:160"
+          ROUNDS: "6"
+          STEPS: "42"
+          VERSIONS: "0,1,6,7"
         run: |
           $ErrorActionPreference = 'Stop'
           $harness = Join-Path $PWD 'tools/cadence'
-          foreach ($item in @(
-            @{app='d'; repo='niconico-desktop-mygo'; tag='v0.4.22'; hash='96f6f5d170c824d612f112cbdda5c60d424330bf'},
-            @{app='n'; repo='niconeon'; tag='v0.1.20'; hash='08abcaef522f4e87052013d2c478358c8f21f397'}
-          )) {
-            $app = $item.app
-            if ($app -ne '${{ matrix.player }}') {continue}
-            $local = Join-Path $env:RUNNER_TEMP $app
-            git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
-            if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
-            $players = @()
-            if (!(Select-String -Quiet -SimpleMatch 'github.com/sh4869221b/niconico-mygo-shared v0.2.3' -Path "$local/go.mod")) {throw 'Baseline changed'}
-            foreach ($entry in @('683b60690f7e1600faccb1fa3ec99dc32e5b8065','05a0070aa797b78baefb3767327734e4462f9318')) {
-              $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
-              $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
-              git worktree add --detach $src $entry
-              if ($LASTEXITCODE) {throw 'Cannot stage reference'}
-              $expected = $entry
-              if ((git -C $src rev-parse HEAD) -ne $expected) {throw 'Library tag changed'}
-              python "$harness/player.py" $app $local $src $dir
-              if ($LASTEXITCODE) {throw 'Trace setup failed'}
-              python "$harness/warp-player.py" $src $dir '${{ matrix.render }}'
-              if ($LASTEXITCODE) {throw "WARP test overlay failed"}
-              Push-Location $local
-              $modfile = Join-Path $dir player.mod
-              Copy-Item go.mod $modfile
-              Copy-Item go.sum (Join-Path $dir player.sum)
-              go mod edit "-modfile=$modfile" "-replace=github.com/sh4869221b/niconico-mygo-shared=$src"
-              if ($LASTEXITCODE) {throw 'Cannot configure test build'}
-              $flags = @()
-              if ($app -eq 'n') {$flags += '-tags=mygo_noinspector'}
-              go test -c -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/overlay.json" @flags -o "$dir/releasePlayerProbe.exe" .
-              if ($LASTEXITCODE) {throw 'Timing build failed'}
-              if ((git status --porcelain)) {throw 'Unexpected consumer change'}
-              Pop-Location
-              if ($entry.StartsWith("683b6")) {$players += @("$dir/releasePlayerProbe.exe","public")}
-              else {$players += @("$dir/releasePlayerProbe.exe","regular","$dir/releasePlayerProbe.exe","keep")}
-            }
-            python "$harness/repeat-seek.py" $app $env:RUNNER_ARCH @players
-            if ($LASTEXITCODE) {throw 'Playback probe failed'}
-          }
+          $src = Join-Path $env:RUNNER_TEMP 'player-shared'
+          $dir = Join-Path $env:RUNNER_TEMP 'delta'
+          git worktree add --detach $src e78e330a1107dd137cdf1ab7d3690cef470dcccd
+          if ($LASTEXITCODE) {throw 'Cannot stage reference'}
+          python "$harness/counter.py" $src $dir
+          if ($LASTEXITCODE) {throw "Timing test overlay failed"}
+          Push-Location $src
+          go test -buildvcs=false -count=1 -mod=readonly -v -overlay "$dir/timing.json" -run '^TestAtlasTimingPairs$' ./mygo/internal/scene
+          if ($LASTEXITCODE) {throw "Atlas data differed"}
+          go test -buildvcs=false -count=1 -mod=readonly -v -overlay "$dir/motion.json" -run '^Test(MovingRepeats|SharedTrace)$' ./danmaku
+          if ($LASTEXITCODE) {throw "Glyph sequence differed"}
+          if ((git status --porcelain)) {throw 'Unexpected source change'}
+          Pop-Location

@@ -1,0 +1,97 @@
+package danmaku
+
+import (
+	"fmt"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	"math"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+func motionRows(kind string, count int) []timedComment {
+	rows := make([]timedComment, 0, count+2)
+	for i := 0; i < count; i++ {
+		body := "88888888"
+		at := int64(3100)
+		var cmd []string
+		switch kind {
+		case "same":
+		case "sameSong":
+			body = strings.Repeat("夜の空を見上げて　", 4)
+		case "short":
+			body = "www"
+		case "mix":
+			body = []string{"88888888", "おおおお", "わーい！", "待ってた", "すごい"}[i%5]
+		case "five":
+			body = "弾幕 000" + strconv.Itoa(i%5)
+		case "spaces":
+			body = "左" + strconv.Itoa(i%5) + strings.Repeat("　", 78) + "右"
+		case "distinct":
+			body = fmt.Sprintf("弾幕 %05d A", i)
+		case "slow":
+			at += int64(i/3) * 10
+		case "wave":
+			at += int64(i/50) * 10
+		case "colours":
+			cmd = []string{[]string{"blue", "red", "yellow", "green"}[i%4]}
+		case "fixed":
+			body = "弾幕 000" + strconv.Itoa(i%5)
+			cmd = []string{"ue"}
+		case "both":
+			if (i/5)%2 == 0 {
+				cmd = []string{"ue"}
+			}
+			body = "弾幕 000" + strconv.Itoa(i%5)
+		default:
+			panic(kind)
+		}
+		rows = append(rows, timedComment{body, at, cmd})
+	}
+	return rows
+}
+
+func TestMovingRepeats(t *testing.T) {
+	type key struct {
+		x, y, size float32
+		rgb        uint32
+		body       string
+		fixed      bool
+	}
+	for _, kind := range []string{"short", "same", "mix", "five", "spaces", "distinct", "slow", "wave", "colours", "fixed", "both", "sameSong"} {
+		for _, n := range []int{80, 160, 640, 1500} {
+			cues := makeDanmakuCues(motionRows(kind, n))
+			var d Overlay
+			bounds := ui.Rect{W: 960, H: 540}
+			rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, bounds, cues, 3450, nil) }, ui.RecorderOptions{Width: 960, Height: 540})
+			rec.Frame(0)
+			f := rec.Frame(time.Second / 60)
+			seen := map[key]int{}
+			ys := map[float32]int{}
+			var cache [128]key
+			duplicate, hits, seq := 0, 0, 0
+			for i, it := range d.Active {
+				r := it.Bounds(bounds, 3450)
+				k := key{r.X, r.Y, it.FontSize, it.Style.RGB, it.Body, it.Style.Position != Scroll}
+				if seen[k] > 0 {
+					duplicate++
+					if seen[k] == i {
+						seq++
+					}
+				}
+				seen[k] = i + 1
+				ys[r.Y]++
+				last, _ := utf8.DecodeLastRuneInString(it.Body)
+				loc := (math.Float32bits(r.Y)*0x9e3779b9>>25 ^ uint32(last)) % 128
+				if cache[loc] == k {
+					hits++
+				}
+				cache[loc] = k
+			}
+			fmt.Println("DUP", kind, n, len(d.Active), len(f.Glyphs), len(ys), duplicate, hits, seq)
+			rec.Close()
+		}
+	}
+}
