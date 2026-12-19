@@ -10,7 +10,7 @@
 * Go ソースとテスト、CI、パッケージ作成時の `-X`、依存検査で同パスを `github.com/sh4869221b/niconico-mygo-shared/mygo` に置き換えます。サブパス `/ui`、`/ui/video`、`/transfer` と型名は同じです。例として製品版の指定は `-X github.com/sh4869221b/niconico-mygo-shared/mygo.production=1` です。
 * `go mod tidy`、`GOWORK=off go test -mod=readonly ./...` で確認します。各アプリの配布物には MyGo の MIT ライセンスと既存の依存関係の通知を同梱します。
 
-採用元は Desktop [e1c7fcf0](https://github.com/sh4869221b/niconico-desktop-mygo/tree/e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac/dependencies/mygo) の Git tree `af9b08c80cb5e5f33319166aaf3b56739bba7386` です。Windows ARM64 の先頭フレーム復旧を含むこのツリーは、Niconeon v0.1.13 の採用元と一致します。共有版では Windows 向けに [再生速度の維持](tools/windows-rate.patch) と [映像再開時のバッファリング状態の更新](tools/windows-buffering.patch) を追加しています。
+採用元は Desktop [e1c7fcf0](https://github.com/sh4869221b/niconico-desktop-mygo/tree/e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac/dependencies/mygo) の Git tree `af9b08c80cb5e5f33319166aaf3b56739bba7386` です。Windows ARM64 の先頭フレーム復旧を含むこのツリーは、Niconeon v0.1.13 の採用元と一致します。共有版では Windows の [再生速度の維持](tools/windows-rate.patch) と [映像再開時のバッファリング状態の更新](tools/windows-buffering.patch)、各環境での [空白が多いラベルの描画負荷軽減](tools/label-scratch.patch) を追加しています。
 
 ## パッケージと移行先
 
@@ -51,7 +51,7 @@ go test -mod=readonly ./...
 go vet -mod=readonly ./...
 ```
 
-MyGo の移植元を検証するには、Desktop の Git 履歴を含むクローンを用意して `python3 tools/import-mygo.py ../niconico-desktop-mygo` を実行します。固定したツリーにパッケージパスの置換と Windows 用パッチを適用して全ファイルを照合します。新規に生成する場合のみ、mygo ディレクトリがない状態で `--create` を指定します。
+MyGo の移植元を検証するには、Desktop の Git 履歴を含むクローンを用意して `python3 tools/import-mygo.py ../niconico-desktop-mygo` を実行します。固定したツリーにパッケージパスの置換と共有版のパッチを適用して全ファイルを照合します。新規に生成する場合のみ、mygo ディレクトリがない状態で `--create` を指定します。
 
 Windows の `TrySetRate` は、Media Foundation が速度変更を受理してから再開用の既定速度を更新します。ARM64 では速度の値だけ変わり映像と時刻が停止する場合があるため、受理された現在速度を一度だけ再設定します。`go test -count=1 -v -run TestNativeRateAdvances ./playback` はローカル動画をデコードし、2 倍速を選んだ後に時刻が進んで赤から青へ映像が変わることを確認します。モニターへの表示間隔や音声の出力は計測しません。
 

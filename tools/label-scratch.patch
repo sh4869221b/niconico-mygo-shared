@@ -1,0 +1,94 @@
+diff --git a/mygo/internal/text/label.go b/mygo/internal/text/label.go
+index a5c574e..02d3d1a 100644
+--- a/mygo/internal/text/label.go
++++ b/mygo/internal/text/label.go
+@@ -33 +33 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
+-		if g.Font == nil || len(out) == len(dst) {
++		if g.Font == nil {
+@@ -42,0 +43,18 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
++		// A space can have cached entries for both passes but no pixels.
++		// Keep those entries live without spending a scratch slot or
++		// losing the pen position computed from the original layout.
++		edge.used = s.frame
++		// A stroke can still be visible outside the fill clip.
++		clipFill := pen > right*scale || pen+(g.Advance+g.Size)*scale < left*scale
++		if !clipFill {
++			if e == nil {
++				return nil, false
++			}
++			e.used = s.frame
++		}
++		if !edge.OK && (clipFill || !e.OK) {
++			continue
++		}
++		if len(out) == len(dst) {
++			return nil, false
++		}
+@@ -51 +68,0 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
+-		edge.used = s.frame
+@@ -54,2 +71 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
+-		// At the edge of the clip the stroke may be the only visible pass.
+-		if pen > right*scale || pen+(g.Advance+g.Size)*scale < left*scale {
++		if clipFill {
+@@ -59,5 +74,0 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
+-
+-		if e == nil {
+-			return nil, false
+-		}
+-		e.used = s.frame
+diff --git a/mygo/internal/text/label_test.go b/mygo/internal/text/label_test.go
+index a6d326d..7b87278 100644
+--- a/mygo/internal/text/label_test.go
++++ b/mygo/internal/text/label_test.go
+@@ -66,0 +67,51 @@ func TestCachedLabelUsesSamePlacementAndClip(t *testing.T) {
++func TestCachedLabelSkipsOnlyEmptyImages(t *testing.T) {
++	s := New()
++	defer s.CloseEngine()
++	s.engine()
++	s.frame = 5
++	f := &Font{Size: 12}
++	s.places[placeKey{f, 256, false}] = placement{n: 1}
++	image := func(id uint32, stroke uint16, ok bool) {
++		key := glyphKey{font: f, id: id, scale: 256, stroke: stroke}
++		s.glyphs[key] = &atlasEntry{GlyphImage: GlyphImage{OK: ok}}
++	}
++	// Fill without an outline, a long empty run, then a clipped
++	// outline whose fill is outside the clip and has not been cached.
++	image(1, 0, true)
++	image(1, 32, false)
++	image(2, 0, false)
++	image(2, 32, false)
++	image(3, 32, true)
++	line := Line{Glyphs: []Glyph{{Font: f, ID: 1}}}
++	for i := range 80 {
++		line.Glyphs = append(line.Glyphs, Glyph{Font: f, ID: 2, X: float32(i + 1)})
++	}
++	line.Glyphs = append(line.Glyphs, Glyph{Font: f, ID: 3, X: 82})
++	var dst [2]LabelGlyph
++	lookup := func() []LabelGlyph {
++		got, _ := s.CachedLabel(dst[:], &line, scene.Rect{}, scene.Rect{W: 81, H: 16}, 1, 2, 0, false)
++		return got
++	}
++	got := lookup()
++	if len(got) != 2 || got[0].Index != 0 || got[0].Stroke.OK || !got[0].Fill.OK ||
++		got[1].Index != 81 || !got[1].Stroke.OK || got[1].Fill.OK || got[1].Pen != 82 {
++		t.Fatalf("visible passes or positions changed: %+v", got)
++	}
++	for key, entry := range s.glyphs {
++		if entry.used != s.frame {
++			t.Fatalf("unused cache entry %+v", key)
++		}
++	}
++	// Missing images still need the normal painter. A third visible
++	// glyph must still exhaust the scratch space.
++	line.Glyphs[20].ID = 4
++	image(4, 32, false)
++	if lookup() != nil {
++		t.Fatal("a missing fill was treated as empty")
++	}
++	image(4, 0, true)
++	if lookup() != nil {
++		t.Fatal("an extra visible fill fit in a full buffer")
++	}
++}
++

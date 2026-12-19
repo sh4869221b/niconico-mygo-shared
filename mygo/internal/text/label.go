@@ -30,7 +30,7 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
 		if g.Object || pen > (right+width)*scale || pen+(g.Advance+g.Size+width)*scale < left*scale {
 			continue
 		}
-		if g.Font == nil || len(out) == len(dst) {
+		if g.Font == nil {
 			return nil, false
 		}
 		q, _, carry := s.place(g.Font, scale, subpixel, pen)
@@ -38,6 +38,24 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
 			shade: g.Font.shadeFor(shade), subpixel: subpixel, stroke: stroke}
 		edge, e := s.lookupLabel(key)
 		if edge == nil {
+			return nil, false
+		}
+		// A space can have cached entries for both passes but no pixels.
+		// Keep those entries live without spending a scratch slot or
+		// losing the pen position computed from the original layout.
+		edge.used = s.frame
+		// A stroke can still be visible outside the fill clip.
+		clipFill := pen > right*scale || pen+(g.Advance+g.Size)*scale < left*scale
+		if !clipFill {
+			if e == nil {
+				return nil, false
+			}
+			e.used = s.frame
+		}
+		if !edge.OK && (clipFill || !e.OK) {
+			continue
+		}
+		if len(out) == len(dst) {
 			return nil, false
 		}
 		d := &dst[len(out)]
@@ -48,19 +66,12 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
 		if g.Y != line.Baseline {
 			d.Baseline = eng.baseline((y + g.Y) * scale)
 		}
-		edge.used = s.frame
 		d.Stroke = edge.GlyphImage
 		d.Stroke.Left += carry
-		// At the edge of the clip the stroke may be the only visible pass.
-		if pen > right*scale || pen+(g.Advance+g.Size)*scale < left*scale {
+		if clipFill {
 			d.Fill = GlyphImage{}
 			continue
 		}
-
-		if e == nil {
-			return nil, false
-		}
-		e.used = s.frame
 		d.Fill = e.GlyphImage
 		d.Fill.Left += carry
 	}
