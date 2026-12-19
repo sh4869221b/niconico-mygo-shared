@@ -185,3 +185,71 @@ func TestLongLabelPainter(t *testing.T) {
 		})
 	}
 }
+
+func TestRepeatedCenteredLabels(t *testing.T) {
+	// A separate painter for each label has no earlier glyphs to reuse.
+	// Compare its output with one group, including clips and other paints.
+	grouped, replayed := false, false
+	rec := NewRecorder(func(c *Context) {
+		labels := c.TextLabels()
+		Box(c).Fill().Draw(func(p *Painter, r Rect) {
+			group := labels.Painter(p)
+			fill := RGBA(45, 90, 210, .63)
+			stroke := NewTextStroke(1, RGB(12, 9, 4))
+			draw := func(x float32, body string, color Color, outline TextStroke) {
+				if !grouped {
+					group = labels.Painter(p)
+				}
+				group.Draw(nil, Rect{X: x, Y: 3, W: r.W - 4, H: 48}, body, Font{Family: "Arial", Size: 14}, color, outline, true)
+			}
+			body := "repeat 123\nABC"
+			for range 16 {
+				draw(1, body, fill, stroke)
+			}
+			begin := int32(len(p.s.Glyphs))
+			draw(1, body, fill, stroke)
+			if grouped {
+				for _, e := range group.recent {
+					if e.end > 0 && e.end <= begin && int32(len(p.s.Glyphs))-begin == e.end-e.begin {
+						replayed = true
+					}
+				}
+			}
+			saved := p.opacity
+			p.opacity *= .5
+			draw(1, body, fill, stroke)
+			p.opacity = saved
+			draw(1, body, RGB(40, 50, 60), stroke)
+			draw(1, body, fill, NewTextStroke(2, RGB(10, 8, 6)))
+			draw(2, body, fill, stroke)
+			draw(2, "change 123\nABC", fill, stroke)
+			draw(1, body, fill, stroke)
+			p.Clip(Rect{X: r.W / 2, W: 40, H: r.H}, 0, func() {
+				draw(1, body, fill, stroke)
+				draw(1, body, fill, stroke)
+			})
+			p.Fill(Rect{X: 10, W: 30, H: 12}, RGB(230, 230, 230), 0)
+			draw(1, body, fill, stroke)
+		})
+	}, RecorderOptions{Width: 380, Height: 80, Scale: 1.25})
+	defer rec.Close()
+	rec.Frame(0)
+	want := slices.Clone(rec.Frame(time.Second / 60).Glyphs)
+	if len(want) == 0 {
+		t.Skip("no system font")
+	}
+	grouped = true
+	s := rec.Frame(2 * time.Second / 60)
+	var end int32
+	for _, op := range s.Ops {
+		if op.Kind == scene.OpGlyphs {
+			if op.Start != end {
+				t.Fatalf("nonconsecutive glyphs at %d, want %d", op.Start, end)
+			}
+			end = op.End
+		}
+	}
+	if !replayed || int(end) != len(want) || !slices.Equal(s.Glyphs, want) {
+		t.Fatalf("replayed %t, got %d glyphs, want %d in the same order", replayed, len(s.Glyphs), len(want))
+	}
+}

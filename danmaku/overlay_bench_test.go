@@ -186,15 +186,28 @@ func BenchmarkFixedReservation(b *testing.B) {
 // Redraw the same captions after layout, glyph images and scene storage
 // have warmed up. Include short captions as a control for the common path.
 func BenchmarkFixedRedraw(b *testing.B) {
-	for _, tc := range []struct{ name, body string }{
-		{"Short", "短いコメント"},
-		{"Spaced", "左" + strings.Repeat("　", 78) + "右"},
-		{"Wide", strings.Repeat("花月雪星", 25)},
-		{"Lyrics", strings.Repeat("夏の空と夜風の音を聞いた\n", 6) + "終"},
+	for _, tc := range []struct {
+		name, body string
+		kinds      int
+	}{
+		{"Short", "短いコメント", 0},
+		{"Spaced", "左" + strings.Repeat("　", 78) + "右", 0},
+		{"Wide", strings.Repeat("花月雪星", 25), 0},
+		{"Lyrics", strings.Repeat("夏の空と夜風の音を聞いた\n", 6) + "終", 0},
+		// The same 1,500 positions with five texts or all distinct texts.
+		{"Repeated", "", 5}, {"Distinct", "", 1500},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			rows := make([]timedComment, 160)
+			count := 160
+			if tc.kinds > 0 {
+				count = 1500
+			}
+			rows := make([]timedComment, count)
 			for i := range rows {
+				if tc.kinds > 0 {
+					rows[i] = timedComment{Body: fmt.Sprintf("弾幕 %04d", i%tc.kinds), VposMs: 1000, Commands: []string{"ue"}}
+					continue
+				}
 				rows[i] = timedComment{Body: tc.body, VposMs: 1000, Commands: []string{[]string{"ue", "shita"}[i%2]}}
 			}
 			cues := makeDanmakuCues(rows)

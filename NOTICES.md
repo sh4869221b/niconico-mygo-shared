@@ -31,6 +31,8 @@
 
 [長いラベルの描画の修正](tools/long-label.patch) は `ui/runtime.go`、`ui/text_label.go`、`ui/text_label_test.go` に適用します。長いラベルがある場合に限り、最大 255 字形分の作業領域をビューごとに確保して再利用します。
 
+[重なったラベルの描画の修正](tools/repeated-label.patch) は `ui/text_label.go`、`ui/text_label_test.go` に適用します。同一の描画命令内で位置や色などが一致する場合に限り、中央揃えの文字列の字形をコピーします。個々の塗りと縁取りは元の順序で重ねます。
+
 ## ビルドに関連する通知
 
 [third_party/](third_party/) の本文は Niconeon v0.1.13 の同名ファイルです。アプリの配布時は使用したツールチェーンとモジュールのバージョンに合わせて同梱してください。
