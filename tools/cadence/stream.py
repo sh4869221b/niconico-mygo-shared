@@ -27,7 +27,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:self.wfile.write(parts[path])
             except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):pass
 
-def run(exe,ref,rate):
+def run(exe,ref,rate,method):
     with http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler) as h:
         h.start_gate,h.resume=threading.Event(),threading.Event()
         t=threading.Thread(target=h.serve_forever,daemon=True)
@@ -35,10 +35,10 @@ def run(exe,ref,rate):
         now=time.monotonic()
         try:
             url="http://127.0.0.1:%d/index.m3u8"%h.server_port
-            child=subprocess.Popen([exe,url,str(rate),"M","stream"],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            child=subprocess.Popen([exe,url,str(rate),"M",method],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             reached=h.start_gate.wait(9)
             gated=time.monotonic()-now
-            if reached:h.resume.wait(6.5 if rate==1 else 5.3)
+            if reached:h.resume.wait(7.4 if rate==1 else 5.3)
             released=time.monotonic()-now
             h.resume.set()
             out,err=child.communicate(timeout=27)
@@ -55,7 +55,7 @@ def run(exe,ref,rate):
         a,b=segment[0],segment[-1]
         dt=(b["Start"]-a["Start"])/1e6
         dm=(b["Media"]-a["Media"])/1e6
-        return [len(segment),round(dt,1),round(a["Media"]/1e6,1),round(b["Media"]/1e6,1),a["OverlayMS"],b["OverlayMS"],round(dm/dt,3) if dt else 0,round((b["PTS"]-a["PTS"])/1e6,1),max(abs(z["OverlayMS"]-z["Media"]/1e6) for z in segment)]
+        return [len(segment),round(dt,1),round(a["Media"]/1e6,1),round(b["Media"]/1e6,1),a["OverlayMS"],b["OverlayMS"],round(dm/dt,3) if dt else 0,round((b["PTS"]-a["PTS"])/1e6,1),max(abs(z["OverlayMS"]-z["Media"]/1e6) for z in segment),round(a["Start"]/1e6,1),round(b["Start"]/1e6,1)]
     def intervals(check):
         parts=[]
         for a,b in zip(rows,rows[1:]):
@@ -67,19 +67,20 @@ def run(exe,ref,rate):
     held=intervals(lambda a,b:abs(b["Media"]-a["Media"])<1000000)
     marked=intervals(lambda a,b:a["Buffer"] and b["Buffer"])
     marks=[z for z in data["marks"] if z[1] in (5,8,9,10,11,12,13,14,15,16,17,19,1005,1006,1007,1009)]
-    timed=[z for z in rows if z["Media"]>=5700e6]
+    timed=[z for z in rows if z["Media"]>=6400e6]
     states=[]
     for z in rows:
         ready=[z["NativeReady"]%65536,z["Buffer"],z["NativePaused"],z["Seeking"]]
         if not states or states[-1][2:]!=ready:
             states.append([round(z["Start"]/1e6),round(z["Media"]/1e6),*ready])
-    report=dict(server=[reached,round(gated,3),round(released,3)],count=len(rows),marks=marks,hold=held,marked=marked,states=states[:35],after=span(timed),late=sum(v["Buffer"] for v in timed),afterReady=sorted(set(v["NativeReady"]%65536 for v in timed)))
-    print("stream",ref+"-"+str(rate)+"-"+str(cycle),json.dumps(report,separators=(',',':')),flush=True)
+    report=dict(server=[reached,round(gated,3),round(released,3)],count=len(rows),marks=marks,hold=held,marked=marked,states=states[:35],after=span(timed),late=sum(v["Buffer"] for v in timed if v["Media"]>6400e6),afterReady=sorted(set(v["NativeReady"]%65536 for v in timed)))
+    print("stream",ref+"-"+str(rate)+"-"+str(cycle)+"-"+method,json.dumps(report,separators=(',',':')),flush=True)
     return child.returncode==0 and len(timed)>3 and rows[-1]["Media"]>=8200e6 and reached
 status=True
 for cycle in range(3):
-    for rate in ((1,2) if not cycle else (2,)):
-        for exe,ref in targets[::1 if not cycle%2 else -1]:
-            if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
-            status=run(exe,ref,rate) and status
+    for rate in ((1,2) if not cycle else ((1,) if platform=="X64" else (2,))):
+        variants=[(*targets[1],"stream"),(*targets[1],"recover")]
+        if rate==1:variants.insert(0,(*targets[0],"stream"))
+        for exe,ref,method in variants[cycle%len(variants):]+variants[:cycle%len(variants)]:
+            status=run(exe,ref,rate,method) and status
 if not status:sys.exit(1)

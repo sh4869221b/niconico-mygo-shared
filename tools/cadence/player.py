@@ -71,6 +71,8 @@ s=s.replace('video.SetMeasure58Trace(nil)','').replace('time.AfterFunc(8*time.Se
 s=s.replace("p := stream.Position()", "p := stream.Position(); if p>=500*time.Millisecond && os.Getenv(\"DXGI_OBSERVE\")==\"1\" {ui.StartReport(epoch)}").replace("quit = true","quit = true;ui.StopReport()").replace(".Encode(records)",'.Encode(map[string]any{"frames":records,"stats":ui.ReadReport(),"times":ui.CompletedTimes()})')
 s=s.replace("Stage int","Stage int; Interval uint32; Estimate,Period int64").replace("last.Last, last.Shown","last.Interval,last.Estimate,last.Period=ui.CaptureMode();last.Last, last.Shown")
 s=s.replace("Stage int;", "Stage int; DrawBegin,DrawEnd int64; Software bool; MediaWork int64;").replace("last.Interval,last.Estimate,last.Period=ui.CaptureMode()","last.Interval,last.Estimate,last.Period=ui.CaptureMode();last.Software=ui.SoftwareRenderer(); last.DrawBegin,last.DrawEnd=ui.Timing(epoch)")
+s=s.replace('video.Open(os.Args[1])','video.OpenURL(os.Args[1])').replace('time.AfterFunc(10*time.Second','time.AfterFunc(22*time.Second').replace('p>=4500*time.Millisecond','p>=8200*time.Millisecond')
+s=s.replace('"times":ui.CompletedTimes()', '"marks":video.MotionMarks(epoch),"wait":(video.MotionWaitNS.Load()-epoch.UnixNano())/1000000,"restart":(video.MotionRestartNS.Load()-epoch.UnixNano())/1000000')
 dest=work/'player_test.go'
 dest.write_text(s,encoding='utf-8')
 overlay=work/'overlay.json'
