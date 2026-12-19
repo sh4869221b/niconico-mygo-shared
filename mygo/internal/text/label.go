@@ -24,6 +24,9 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
 	stroke := strokeKey(width * scale)
 	eng := s.engine()
 	base := eng.baseline((y + line.Baseline) * scale)
+	// Scale and stroke apply to the line. A fallback font can change
+	// the shade, even when the glyph ID and font size are identical.
+	key := glyphKey{scale: uint32(scale*256 + 0.5), subpixel: subpixel, stroke: stroke}
 	for i := range glyphs {
 		g := &glyphs[i]
 		pen := (x + g.X) * scale
@@ -33,9 +36,13 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
 		if g.Font == nil {
 			return nil, false
 		}
+		if key.font != g.Font {
+			key.font = g.Font
+			key.shade = g.Font.shadeFor(shade)
+		}
 		q, _, carry := s.place(g.Font, scale, subpixel, pen)
-		key := glyphKey{font: g.Font, id: g.ID, scale: uint32(scale*256 + 0.5), subX: uint8(q),
-			shade: g.Font.shadeFor(shade), subpixel: subpixel, stroke: stroke}
+		key.id = g.ID
+		key.subX = uint8(q)
 		edge, e := s.lookupLabel(key)
 		if edge == nil {
 			return nil, false
