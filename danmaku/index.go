@@ -222,6 +222,11 @@ func (s *scrollIndex) collect(p *placement, cues []Cue, i int, width, margin flo
 // groups of assigned indices of each motion type. A new caption
 // only changes the groups it joins. Within a group we may partition by
 // width as well as time without changing placement or paint order.
+type placementGroups struct {
+	rows  []int
+	roots []placementGroup
+}
+
 type placementGroup struct {
 	rows               []int
 	child              [2]*placementGroup
@@ -230,14 +235,35 @@ type placementGroup struct {
 	bands              coverage
 }
 
-func (p *placement) addGroup(groups []*placementGroup, i int) []*placementGroup {
-	rows := []int{i}
-	for n := len(groups); n > 0 && len(groups[n-1].rows) == len(rows); n-- {
-		rows = append(groups[n-1].rows, rows...)
-		groups[n-1] = nil
-		groups = groups[:n-1]
+func (s *placementGroups) reset() {
+	clear(s.roots)
+	s.roots = s.roots[:0]
+	s.rows = s.rows[:0]
+}
+
+func (s *placementGroups) add(i int, width float32) {
+	// Partitioning only permutes indices within each root. Even if an
+	// append moves the backing array, the same suffix still contains
+	// the union of the merged roots. No ordering within it is required.
+	s.rows = append(s.rows, i)
+	g := placementGroup{first: i, last: i, minWidth: width, maxWidth: width}
+	size := 1
+	for n := len(s.roots); n > 0 && len(s.roots[n-1].rows) == size; n-- {
+		old := &s.roots[n-1]
+		g.first, g.last = min(g.first, old.first), max(g.last, old.last)
+		g.minWidth, g.maxWidth = min(g.minWidth, old.minWidth), max(g.maxWidth, old.maxWidth)
+		*old = placementGroup{}
+		s.roots = s.roots[:n-1]
+		size *= 2
 	}
-	return append(groups, summarizeGroup(p.boxes, rows))
+	g.rows = s.rows[len(s.rows)-size:]
+	s.roots = append(s.roots, g)
+}
+
+func (s *placementGroups) collect(p *placement, c plannedComment, end int, width, margin float32) {
+	for i := range s.roots {
+		s.roots[i].collect(p, c, end, width, margin)
+	}
 }
 
 func summarizeGroup(boxes []plannedComment, rows []int) *placementGroup {
