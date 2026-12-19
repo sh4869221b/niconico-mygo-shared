@@ -33,6 +33,19 @@ func motionRows(kind string, count int) []timedComment {
 			body = fmt.Sprintf("弾幕 %05d A", i)
 		case "slow":
 			at += int64(i/3) * 10
+		case "half":
+			at += int64(i/9) * 10
+		case "full":
+			at += int64(i/20) * 10
+		case "slots":
+			at += int64(i/64) * 10
+			body = "弾幕 000" + strconv.Itoa(i%5)
+		case "one":
+			at += int64(i) * 10
+			body = fmt.Sprintf("弾幕 %05d A", i)
+		case "moviefive":
+			at += int64(i/20) * 10
+			body = "弾幕 000" + strconv.Itoa(i%5)
 		case "wave":
 			at += int64(i/50) * 10
 		case "colours":

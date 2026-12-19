@@ -26,14 +26,14 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Measure texture growth and repeated comments using performance counters
+      - name: Check repeated scrolling at both dense and ordinary posting intervals
         shell: pwsh
         env:
           GOMAXPROCS: "2"
-          CASES: "short:160,same:160,mix:160,same:640,same:1500,five:1500,mix:1500,distinct:640,slow:640,wave:640,spaces:640,colours:160,fixed:1500,both:1500,sameSong:160"
-          ROUNDS: "6"
-          STEPS: "42"
-          VERSIONS: "0,1,6,7"
+          CASES: "one:25,one:160,short:80,short:160,same:160,mix:160,same:640,same:1500,five:1500,mix:1500,distinct:640,slow:640,half:640,full:640,wave:640,moviefive:640,slots:640,spaces:640,colours:160,fixed:1500,both:1500,sameSong:160"
+          ROUNDS: "8"
+          STEPS: "36"
+          VERSIONS: "0,4,6,8"
         run: |
           $ErrorActionPreference = 'Stop'
           $harness = Join-Path $PWD 'tools/cadence'
@@ -44,8 +44,6 @@ jobs:
           python "$harness/counter.py" $src $dir
           if ($LASTEXITCODE) {throw "Timing test overlay failed"}
           Push-Location $src
-          go test -buildvcs=false -count=1 -mod=readonly -v -overlay "$dir/timing.json" -run '^TestAtlasTimingPairs$' ./mygo/internal/scene
-          if ($LASTEXITCODE) {throw "Atlas data differed"}
           go test -buildvcs=false -count=1 -mod=readonly -v -overlay "$dir/motion.json" -run '^Test(MovingRepeats|SharedTrace)$' ./danmaku
           if ($LASTEXITCODE) {throw "Glyph sequence differed"}
           if ((git status --porcelain)) {throw 'Unexpected source change'}

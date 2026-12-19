@@ -38,7 +38,7 @@ files[str(root/'danmaku/trial_test.go')]=put('trial_test.go',timed(s,"before"))
 ui=root/'mygo/ui/text_label.go'
 s=ui.read_text(encoding="utf-8")
 s=s.replace('type LabelPainter struct {','''var MotionPolicy, MotionReplay, MotionChecks int
-type motionColumn struct { layout *text.Layout; x float32 }
+type motionColumn struct { layout *text.Layout; x float32; count uint32 }
 type LabelPainter struct {
     columns [8]motionColumn
 ''')
@@ -46,12 +46,19 @@ target='if l.Params.Align == text.Center && len(l.Runes) > 0 && len(p.s.Glyphs) 
 assert s.count(target)==1
 s=s.replace(target,'''use:=l.Params.Align==text.Center
  if !use && len(l.Runes)>0 && len(p.s.Glyphs)>=128 {
-  col:=motionColumn{l,r.X}
-  index:=0
-  if MotionPolicy==7{index=int(math.Float32bits(r.X)*0x9e3779b9>>29 ^ uint32(l.Runes[len(l.Runes)-1]))&7}
-  if MotionPolicy==8{index=int(math.Float32bits(r.X)*0x9e3779b9>>29 ^ uint32(l.Runes[len(l.Runes)-1]) ^ uint32(l.Runes[len(l.Runes)/2]))&7}
-  use=MotionPolicy==1 || MotionPolicy>=6 && labels.columns[index]==col
-  labels.columns[index]=col
+  if MotionPolicy>0 {
+    index:=0
+    if MotionPolicy!=6{
+      index=int(math.Float32bits(r.X)*0x9e3779b9>>29 ^ uint32(l.Runes[len(l.Runes)-1]))&7
+    }
+    c:=&labels.columns[index]
+    if c.layout!=l || c.x!=r.X {
+      *c=motionColumn{l,r.X,1}
+    }else{
+      c.count++
+      use=c.count>8 || MotionPolicy==6 && c.count>4 || MotionPolicy==4 && c.count>4
+    }
+  }
  }
  if use && len(l.Runes)>0 && len(p.s.Glyphs)>=128{
  MotionChecks++
