@@ -84,7 +84,8 @@ func (d *Overlay) InvalidateLayout() {
 func (d *Overlay) Refilter() {
 	// The numeric slots contain no text or layouts. Reuse their storage
 	// but force restart to clear and reindex even a same-length filter.
-	d.placement = placement{boxes: d.placement.boxes[:0]}
+	d.placement.resetMoving()
+	d.placement = placement{boxes: d.placement.boxes[:0], moving: d.placement.moving}
 	d.RebuildActive()
 }
 

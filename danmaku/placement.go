@@ -117,6 +117,12 @@ func placementCuts(cues []Cue) []int64 {
 	return cuts
 }
 
+func (p *placement) resetMoving() {
+	for i := range p.moving {
+		p.moving[i].reset()
+	}
+}
+
 func (p *placement) outside(ms int64) bool {
 	return ms < p.cut || p.nextCut != 0 && ms >= p.nextCut
 }
@@ -142,7 +148,7 @@ func (p *placement) restart(cues []Cue, ms int64, resized bool) int {
 		clear(p.boxes)
 		p.occupied = p.occupied[:0]
 		p.noFit = [2]float32{}
-		p.moving = [2]scrollIndex{}
+		p.resetMoving()
 		p.fixed, p.scrolling = nil, nil
 		p.fixedOrder = p.fixedOrder[:0]
 		p.fixedFrom, p.fixedScanned = 0, 0

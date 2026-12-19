@@ -338,6 +338,66 @@ func TestScrollIndexWindow(t *testing.T) {
 	}
 }
 
+func TestScrollIndexRefilter(t *testing.T) {
+	var d Overlay
+	s := &d.placement.moving[0]
+	s.base, s.next = 9, 3
+	s.entering.add(verticalBand{1, 4}, 1)
+	s.clearAt = make([]clearanceBucket, 4)
+	s.clearAt[3] = clearanceBucket{head: 3, next: 1}
+	s.released = make([]coverage, 5)
+	s.released[1].add(verticalBand{3, 6}, 1)
+	s.released[4] = make(coverage, 1, reusableEdges+1)
+	events, small := &s.clearAt[0], &s.released[1][0]
+	large := &d.placement.moving[1]
+	large.clearAt = make([]clearanceBucket, reusableWindow+1)
+	large.released = make([]coverage, len(large.clearAt)+1)
+
+	d.Refilter()
+	if s.base != 0 || s.next != 0 || len(s.entering)+len(s.clearAt)+len(s.released) != 0 {
+		t.Fatal("retained membership after refilter")
+	}
+	if large.clearAt != nil || large.released != nil {
+		t.Fatal("retained an oversized scroll window")
+	}
+	// Reopen the window on a different set of cues. Old links could
+	// release the new rows before they even entered.
+	cues := make([]Cue, 4)
+	for i := range cues {
+		cues[i].Start = int64(i * 25)
+		cues[i].End = cues[i].Start + ScrollLifetime
+	}
+	d.placement.restart(cues, 0, true)
+	s.collect(&d.placement, cues, 0, 640, 2, false)
+	if &s.clearAt[0] != events || cap(s.released[1]) == 0 || &s.released[1][:1][0] != small {
+		t.Fatal("lost compact index storage")
+	}
+	if s.clearAt[3] != (clearanceBucket{}) || len(s.released[1]) != 0 || s.released[4] != nil {
+		t.Fatal("stale events, bands or oversized storage")
+	}
+}
+
+func TestPlacementGroupBandsOnDemand(t *testing.T) {
+	p := placement{boxes: []plannedComment{
+		{position: Top, Box: Box{End: FixedLifetime, Width: 100}, band: verticalBand{1, 3}},
+		{position: Top, Box: Box{End: FixedLifetime, Width: 90}, band: verticalBand{3, 5}},
+	}}
+	g := summarizeGroup(p.boxes, []int{0, 1})
+	c := plannedComment{position: Bottom, Box: Box{Start: FixedLifetime, Width: 30}}
+	g.collect(&p, c, 2, 640, 2)
+	if g.bands != nil || len(p.edges) != 0 {
+		t.Fatal("expired group built a vertical index")
+	}
+	c.Start--
+	for range 2 {
+		p.edges = p.edges[:0]
+		g.collect(&p, c, 2, 640, 2)
+		if !slices.Equal(p.edges, coverage{{Y: 1, delta: 1}, {Y: 5, delta: -1}}) {
+			t.Fatalf("wrong merged bands: %+v", p.edges)
+		}
+	}
+}
+
 // Check coverage size rather than wall clock. Include nearby starts,
 // where some earlier widths are clear but others still block the path.
 func TestDanmakuFullBurstPlacement(t *testing.T) {
