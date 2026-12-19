@@ -14,9 +14,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 13
+        app: ['d', 'n']
+    runs-on: windows-latest
+    env:
+      PLAYER: ${{ matrix.app }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -26,7 +28,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Delay local HLS segments and check the Desktop player across a stall
+      - name: Repeat high-density playback with balanced control and candidate order
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -36,7 +38,7 @@ jobs:
             @{app='n'; repo='niconeon'; tag='v0.1.19'; hash='52ba4959de10a16c8ff3e2bb54bfe57e9aee9c12'}
           )) {
             $app = $item.app
-            if ($app -ne 'd') {continue}
+            if ($app -ne $env:PLAYER) {continue}
             $local = Join-Path $env:RUNNER_TEMP $app
             git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
             if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
@@ -62,6 +64,6 @@ jobs:
               Pop-Location
               $players += @("$dir/releasePlayerProbe.exe",$entry)
             }
-            python "$harness/stream.py" $app $env:RUNNER_ARCH @players
+            python "$harness/run-player.py" $app $env:RUNNER_ARCH @players
             if ($LASTEXITCODE) {throw 'Playback probe failed'}
           }

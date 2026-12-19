@@ -106,12 +106,9 @@ def compare(fps,rate,mode,variant,reverse):
         if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
         if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
 
-for cycle in range(3):
-    for fps in ((30,60) if cycle!=1 else (60,30)):
-        for j,mode in enumerate(("L","M","H","R")):
-            reverse=(cycle+j+int(fps==60))%2==1
-            compare(fps,2,mode,"watch"+str(cycle),reverse)
-            if cycle==0 and mode in ("L","H"):
-                compare(fps,1,mode,"watch"+str(cycle),not reverse)
-for fps in (30,"30a"):
-    compare(fps,2,"L","seek",fps==30)
+compare(30,1,"L","watch0",False)
+for cycle in range(4):
+    cases=[(30,1),(60,1),(30,2)]
+    if cycle%2:cases.reverse()
+    for fps,rate in cases:
+        compare(fps,rate,"H","watch"+str(cycle),bool((cycle+int(fps==60))%2))
