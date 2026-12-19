@@ -26,20 +26,17 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Count label replays, font lookups, atlas changes and redraws per 2x step
+      - name: Compare glyph pass retries and bounded atlas sizing over moving trajectories
         shell: pwsh
         env:
           GOMAXPROCS: "2"
-          CASES: "five:1500,noblank:1500,ascii:1500,oneof:1500,still:1500,same:1500,mix:1500,five:80,five:160,five:640,five:1200,five:1499,five:1501,spaces:640,vary:520,one:160,distinct:640,wave:640"
+          CASES: "five:1500@960,five:80@960,five:160@960,five:640@960,five:1500@1280,five:1500@1920,noblank:1500@960,ascii:1500@960,oneof:1500@960,still:1500@960,mix:1500@960,mix:1500@1280,mix:1500@1920,one:25@960,one:160@960,distinct:640@960,half:640@960,wave:640@960,vary:520@960,lyrics:320@960,spaces:640@960,fixed:1500@960,moviefive:1500@960,slots:1500@960"
         run: |
           $ErrorActionPreference = 'Stop'
           $harness = Join-Path $PWD 'tools/cadence'
-          $dir = Join-Path $env:RUNNER_TEMP 'instrumentation'
+          $dir = Join-Path $env:RUNNER_TEMP 'variants'
           $src = Join-Path $env:RUNNER_TEMP 'shared'
           git worktree add --detach $src 2c34bf75ebd9530199fa1eec91fe346d9179dd4d
           if ($LASTEXITCODE) { throw 'Missing candidate' }
-          python "$harness/pressure.py" $src $dir
-          if ($LASTEXITCODE) { throw 'Cannot instrument candidate' }
-          Set-Location $src
-          go test -count=1 -v -mod=readonly -buildvcs=false -overlay "$dir/motion.json" -run '^TestDirectLabelTimes$' ./danmaku
+          python "$harness/pressure-variants.py" $src $dir
           if ($LASTEXITCODE) { throw 'Overlay replay failed' }
