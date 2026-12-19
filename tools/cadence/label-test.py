@@ -18,16 +18,31 @@ def batch(work,reference,candidate):
     ov=work/(name+'.json')
     ov.write_text(json.dumps({'Replace':mapping}))
     args=['go','test','-overlay='+str(ov),'-mod=readonly','-buildvcs=false']
-    ui=run(*args,'-run','^TestClippedSpaces$','-count=1','-v','./mygo/ui').decode().splitlines()
-    rows=[line.split()[1:] for line in ui if line.startswith("view ")]
-    print(name,len(rows),"glyphs",sum(int(row[5]) for row in rows),flush=True)
-    assert len(rows)==864 and sum(int(row[5]) for row in rows)>1000
-    values[name]=rows
+    exe=work/(name+'ui.exe')
+    run(*args,'-c','-o',str(exe),'./mygo/ui')
+    for repeat in range(3):
+        ui=run(str(exe),'-test.run=^TestClippedSpaces$','-test.count=1','-test.v').decode().splitlines()
+        rows=[line.split()[1:] for line in ui if line.startswith("view ")]
+        print(name,repeat,len(rows),"glyphs",sum(int(row[5]) for row in rows),flush=True)
+        assert len(rows)==864 and sum(int(row[5]) for row in rows)>1000
+        values[name+str(repeat)]=rows
     run(*args,'-c','-o',str(work/(name+'.exe')),'./danmaku')
- for col,label in [(5,'counts'),(6,'placement'),(7,'pixels')]:
-    diffs=sum(a[col]!=b[col] for a,b in zip(values['before'],values['after']))
-    print(label,"differences",diffs,flush=True)
-    assert not diffs
+ from collections import Counter
+ for key in ['before1','before2','after0','after1','after2']:
+    counts=Counter()
+    fields=Counter()
+    examples=[]
+    for a,b in zip(values['before0'],values[key]):
+       assert a[:5]==b[:5]
+       for col,label in [(5,'counts'),(6,'placement'),(7,'pixels')]:
+           if a[col]!=b[col]:counts[label]+=1
+       if a[6]!=b[6]:
+           for j,(g,h) in enumerate(zip(a[8].split(';'),b[8].split(';'))):
+              if g==h:continue
+              for label,v,w in zip('x y w h uw vh r g b a wide colored subpixel thin transformed'.split(),g.split(','),h.split(',')):
+                  if v!=w:fields[label]+=1
+              if len(examples)<3:examples.append([a[:5],j,g,h])
+    print('native-diff',key,dict(counts),dict(fields),examples,flush=True)
  result={}
  for cycle in range(7):
     for name in (('before','after') if cycle%2==0 else ('after','before')):

@@ -58,7 +58,11 @@ func TestClippedSpaces(t *testing.T) {
 						if err := binary.Write(h, binary.LittleEndian, glyphs); err != nil {
 							t.Fatal(err)
 						}
-						fmt.Printf("view %g %d %v %d %d %d %x %x\n", scale, dir, opaque, variant, frame, len(s.Glyphs), h.Sum(nil), sha256.Sum256(img.RGBA()))
+						var details strings.Builder
+						for _, g := range glyphs {
+							fmt.Fprintf(&details, "%g,%g,%g,%g,%d,%d,%d,%d,%d,%d,%d,%t,%t,%t,%t;", g.X, g.Y, g.W, g.H, g.UW, g.VH, g.Color.R, g.Color.G, g.Color.B, g.Color.A, g.Wide, g.Colored, g.Subpixel, g.Thin, g.Transform.Set)
+						}
+						fmt.Printf("view %g %d %v %d %d %d %x %x %s\n", scale, dir, opaque, variant, frame, len(s.Glyphs), h.Sum(nil), sha256.Sum256(img.RGBA()), details.String())
 					}
 				}
 				rec.Close()
