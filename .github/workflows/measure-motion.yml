@@ -41,7 +41,7 @@ jobs:
             git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
             if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
             $players = @()
-            foreach ($entry in @('v0.2.0','v0.2.3','12988e5488e33b129f475e8da6c65eadbf07f436')) {
+            foreach ($entry in @('12988e5488e33b129f475e8da6c65eadbf07f436','a6f782a7f9764babba36210fe1ca9df99e6b40b0')) {
               $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
               $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
               git worktree add --detach $src $entry

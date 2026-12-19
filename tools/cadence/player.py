@@ -13,6 +13,14 @@ src=mf.read_text(encoding="utf-8").replace("e.pausedSeek.transferred(pts)","Moti
 mf.write_text(src,encoding="utf-8")
 s=(here/"main_windows.go").read_text(encoding="utf-8")
 s=s.replace('"github.com/sh4869221b/niconico-mygo-shared/danmaku"','"testing"\n "sort"')
+# Spaced scrolling rows over low density and ordinary mixed waves.
+s=s.replace('case "W":', 'case "S":step,burst=200,1500; case "A":step,burst=200,320; case "B":step,burst=10,250;case "W":')
+s=s.replace('list = append(list, row{body, at, commands})','''if (mode=="S" || mode=="A" || mode=="B") && i >= 8000/step {
+        commands=nil
+        body=fmt.Sprintf("左%d",i%5)+strings.Repeat("　",78)+"右"
+    }
+    list = append(list, row{body, at, commands})''')
+assert 'mode=="S"' in s
 s=s.replace('func main() {','func TestMain(_ *testing.M) {')
 s=s.replace('func rows(mode string) []danmaku.Cue {','func rows(mode string) []timedComment {')
 s=s[:s.index('return danmaku.Cues(list')] + ''' result:=make([]timedComment,0,len(list))
@@ -71,8 +79,8 @@ s=s.replace('video.SetMeasure58Trace(nil)','').replace('time.AfterFunc(8*time.Se
 s=s.replace("p := stream.Position()", "p := stream.Position(); if p>=500*time.Millisecond && os.Getenv(\"DXGI_OBSERVE\")==\"1\" {ui.StartReport(epoch)}").replace("quit = true","quit = true;ui.StopReport()").replace(".Encode(records)",'.Encode(map[string]any{"frames":records,"stats":ui.ReadReport(),"times":ui.CompletedTimes()})')
 s=s.replace("Stage int","Stage int; Interval uint32; Estimate,Period int64").replace("last.Last, last.Shown","last.Interval,last.Estimate,last.Period=ui.CaptureMode();last.Last, last.Shown")
 s=s.replace("Stage int;", "Stage int; DrawBegin,DrawEnd int64; Software bool; MediaWork int64;").replace("last.Interval,last.Estimate,last.Period=ui.CaptureMode()","last.Interval,last.Estimate,last.Period=ui.CaptureMode();last.Software=ui.SoftwareRenderer(); last.DrawBegin,last.DrawEnd=ui.Timing(epoch)")
-s=s.replace("Stage int;", "Stage int; DisplayDelay,NowLag int64;").replace("Stage:stage,", "Stage:stage,DisplayDelay:int64(ui.DisplayDelay),NowLag:start-c.Now().Sub(epoch).Nanoseconds(),")
-assert "DisplayDelay:int64(ui.DisplayDelay)" in s
+s=s.replace("Stage int;", "Stage int; GlyphCapacity int;").replace("last.Glyphs = n","last.Glyphs = n; last.GlyphCapacity = ui.GlyphCapacity")
+assert "last.GlyphCapacity = " in s
 dest=work/'player_test.go'
 dest.write_text(s,encoding='utf-8')
 overlay=work/'overlay.json'
