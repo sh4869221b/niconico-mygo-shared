@@ -28,6 +28,8 @@ func rows(mode string) []danmaku.Cue {
 		step, burst = 10, 250
 	case "X":
 		step, burst = 10, 1500
+	case "R":
+		step, burst = 10, 1500
 	case "F":
 		step, burst = 10, 4200
 	}
@@ -52,6 +54,11 @@ func rows(mode string) []danmaku.Cue {
 			at = 2100
 			commands = []string{"ue"}
 			body = fmt.Sprintf("弾幕 %04d", i)
+		}
+		if mode == "R" && i >= 8000/step {
+			at = 2100
+			commands = []string{"ue"}
+			body = fmt.Sprintf("弾幕 %04d", i%5)
 		}
 		list = append(list, row{body, at, commands})
 	}

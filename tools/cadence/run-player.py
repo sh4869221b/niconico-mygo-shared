@@ -12,14 +12,22 @@ def observed(frames,events):
     bounds=[(e[2]-e[0])/1e6 for e,_ in hits]
     delay=[(e[2]-z['Submit'])/1e6 for e,z in hits]
     pairs=[]
+    motion=[]
     ticks=[]
     for (e,x),(f,y) in zip(hits,hits[1:]):
         if f[3]-e[3]!=1 or x['Media']>y['Media']: continue
         if f[4]>e[4]>0:
             ticks.append(f[4]-e[4])
         if max(e[2]-e[0],f[2]-f[0])>3e6:continue
+        delta=(f[2]-e[2])/1e6
+        speed=y['Rate']
+        captions=y['OverlayMS']-x['OverlayMS']
+        expected=(y['Width']+y['LabelWidth'])/4000
+        dx=x['X']-y['X']
+        actual=x['Glyph']-y['Glyph']
+        motion.append([abs(captions-speed*delta),abs(dx-captions*expected),abs(actual-dx),abs(actual-speed*delta*expected)])
         pairs.append(((f[2]-e[2])/1e6,(y['Media']-x['Media'])/1e6,x['Glyph']-y['Glyph'],(y['PTS']-x['PTS'])/1e6,(y['Submit']-x['Submit'])/1e6,x['X']-y['X'],y['OverlayMS']-x['OverlayMS'],(f[2]-y['Start'])/1e6))
-    return {'missing':len(set(records)-{e[3]for e in events}),'observations':len(events),'attempts':events[-1][-1],'submissions':len(records),'matched':len(hits),'idStart':events[0][3],'idEnd':events[-1][3],'pollWidth':dist(bounds),'lag':dist(delay),'negative':sum(v<0 for v in delay),'ticks':dist(ticks),'pairs':len(pairs),'observed':[dist(x) for x in zip(*pairs)],'constant':[sum(z[k]==0 for z in pairs)for k in (2,3,6)],'first':events[6:8]}
+    return {'errors':[dist(x)for x in zip(*motion)],'missing':len(set(records)-{e[3]for e in events}),'observations':len(events),'attempts':events[-1][-1],'submissions':len(records),'matched':len(hits),'idStart':events[0][3],'idEnd':events[-1][3],'pollWidth':dist(bounds),'lag':dist(delay),'negative':sum(v<0 for v in delay),'ticks':dist(ticks),'pairs':len(pairs),'observed':[dist(x) for x in zip(*pairs)],'constant':[sum(z[k]==0 for z in pairs)for k in (2,3,6)],'first':events[6:8]}
 
 def run(fps,rate,mode,variant,method):
     name=f"{app}-{ref}-{fps}-{rate}-{mode}-{variant}-{method}"
@@ -44,6 +52,13 @@ def run(fps,rate,mode,variant,method):
         if variant!="seek":
             timed=[z for z in frames if z["Stage"]==1 and 1300e6<=z["Media"]<4500e6]
             stats=stats_for(timed)
+            stats["warp"]=list(set(z["Software"] for z in timed if z["ReturnQPC"]>0))
+            changes=[]
+            for j in range(1,len(timed)-1):
+                a,z,q=timed[j-1:j+2]
+                if z['Count']-a['Count']>=30:
+                    changes.append([z['Count'],z['OverlayMS'],round((z['Built']-z['Start'])/1e6,3),round((z['DrawEnd']-z['DrawBegin'])/1e6,3),round((q['Start']-z['Start'])/1e6,3),round((z['Submit']-z['Start'])/1e6,3)])
+            print("entry",name,json.dumps({"jump":changes},separators=(",",":")),flush=True)
             valid=[z for z in timed if z['ReturnQPC']>=z['CallingQPC']>0]
             if valid:
                 perf=dict(calls=len(valid),interval0=sum(z['Interval']==0 for z in valid),period=dist([z['Period']/1e6 for z in valid]),estimate=dist([z['Estimate']/1e6 for z in valid]),present=dist([(z['ReturnQPC']-z['CallingQPC'])*1000/z['Freq'] for z in valid]),counts=[(z["Last"],z["Shown"],z["Refresh"],z["Sync"],z["QPC"],z["StatsHR"])for z in (*valid[:2],*valid[-2:])],spent=dist([(z["Submit"]-z["Built"])/1e6 for z in valid]),endgap=dist([(y["Start"]-x["Submit"])/1e6 for x,y in zip(valid,valid[1:])]))
@@ -58,13 +73,10 @@ def run(fps,rate,mode,variant,method):
         print("error",name,str(e),flush=True)
         return False
 for cycle in range(3):
-    for fps in (30,60):
-        for mode in ("L","H"):
-            methods=["standard","pending","early"]
-            if fps==60:methods.reverse()
-            for method in methods[cycle:]+methods[:cycle]:
-                if not run(fps,2,mode,"watch"+str(cycle),method):sys.exit(2)
-    if cycle==0:
-        for method in ("standard","pending","early"):
-            for mode in ("L","H"):
-                if not run(30,1,mode,"watch"+str(cycle),method):sys.exit(2)
+    for fps in ((30,60) if cycle!=1 else (60,30)):
+        for mode in ("L","H","R"):
+            if not run(fps,2,mode,"watch"+str(cycle),"standard"):sys.exit(2)
+            if cycle==0 and mode!="R":
+                if not run(fps,1,mode,"watch"+str(cycle),"standard"):sys.exit(2)
+for fps in (30,"30a"):
+    if not run(fps,2,"L","seek","standard"):sys.exit(2)

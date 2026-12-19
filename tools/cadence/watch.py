@@ -13,9 +13,7 @@ def put(name,text):
 # observed display refresh. Reject incomplete data in the report.
 gpu="mygo/internal/gpu/d3d11/d3d11.go"
 src=(base/gpu).read_text(encoding='utf-8')
-src=src.replace("drawn, err := r.drawFrame(s)","DrawBegin=time.Now(); drawn,err:=r.drawFrame(s); DrawEnd=time.Now()")
-src=src.replace('r.awaitDisplay(period/2, 2*period)','if Policy=="early" && r.lat.handle!=0&&r.startImage==0 {r.awaitDisplay(period/2,period);return};r.awaitDisplay(period/2, 2*period)')
-src=src.replace("if err := r.present(1);", 'sync:=uintptr(1);if Policy=="pending" && r.startImage==0 && r.lat.handle!=0 && !r.uncapped && !r.resizing {sync=0};if err := r.present(sync);')
+src=src.replace("drawn, err := r.drawFrame(s)","MotionWarp=r.warp; DrawBegin=time.Now(); drawn,err:=r.drawFrame(s); DrawEnd=time.Now()")
 tag="r.held = r.ctx1 != 0 && uint32(hr) != dxgiStatusOccluded"
 assert src.count(tag)==1
 src=src.replace("hr := presentCall(r.swapChain, sync, flags, params)","""if MotionCalling!=nil{MotionCalling()}
@@ -35,8 +33,8 @@ put(gpu,src.replace(tag,tag+'''
    observeSwap(r.swapChain)
  }
 ''')+'''
+var MotionWarp bool
 var DrawBegin,DrawEnd time.Time
-var Policy string
 var PSync uint32
 var PEst,PPeriod int64
 var MotionCalling func()
@@ -61,7 +59,7 @@ import (
   "time"
   "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
 )
-func Exp(mode string){d3d11.Policy=mode}
+func SoftwareRenderer()bool{return d3d11.MotionWarp}
 func Timing(t time.Time)(int64,int64){return d3d11.DrawBegin.Sub(t).Nanoseconds(),d3d11.DrawEnd.Sub(t).Nanoseconds()}
 func StartReport(t time.Time){if d3d11.MotionEpoch.IsZero(){d3d11.MotionEpoch=t}}
 func CaptureMode()(uint32,int64,int64){return d3d11.PSync,d3d11.PEst,d3d11.PPeriod}
