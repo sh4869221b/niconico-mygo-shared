@@ -286,7 +286,7 @@ type mfEngine struct {
 	loaded, polling bool
 	closed          bool
 	// After a wait, some HLS streams only report can-play-through.
-	// Sample the clock on successful picture transfers until it moves.
+	// Compare a later picture's clock with the first sample after it.
 	checkResume bool
 	resumeTime  float64 // seconds, negative before the first sample
 }
@@ -528,6 +528,8 @@ func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {
 	decision := stepNotLanded
 	e.mu.Lock()
 	landed, to, stepped := e.landed, e.seekTo, e.stepped
+	watching := e.resumePendingLocked()
+	firstSample := watching && e.resumeTime < 0
 	e.mu.Unlock()
 	switch {
 	case !landed:
@@ -581,6 +583,12 @@ func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {
 			e.pausedSeek.transferred(pts)
 		}
 	}
+	// A queued picture can arrive while the clock is still stalled.
+	// Take a baseline even without a picture, then check only successful
+	// transfers. Keep the native call outside the event lock.
+	if firstSample || watching && changed {
+		e.observeResume(callGetDouble(e.engine, engineGetCurrentTime), changed)
+	}
 	e.traceMeasure58Frame(tick, pts, changed, decision, stepStamp, step)
 	return e.picture(changed)
 }
@@ -600,13 +608,7 @@ func (e *mfEngine) captureFrame() bool {
 	if e.state == media.Loading {
 		e.state = media.Ready
 	}
-	check := e.resumePendingLocked()
 	e.mu.Unlock()
-	if check {
-		// A queued picture can arrive while the clock is still stalled.
-		// Keep the native call outside the event lock.
-		e.observeResume(callGetDouble(e.engine, engineGetCurrentTime))
-	}
 	return true
 }
 
@@ -614,16 +616,17 @@ func (e *mfEngine) resumePendingLocked() bool {
 	return e.checkResume && e.state == media.Buffering && e.seekSince.IsZero() && !e.closed
 }
 
-func (e *mfEngine) observeResume(seconds float64) {
+func (e *mfEngine) observeResume(seconds float64, transferred bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.resumePendingLocked() || !(seconds >= 0 && seconds < float64(math.MaxInt64)/float64(time.Second)) {
 		return
 	}
-	if e.resumeTime >= 0 && seconds > e.resumeTime {
+	if e.resumeTime < 0 || seconds < e.resumeTime {
+		e.resumeTime = seconds
+	} else if transferred && seconds > e.resumeTime {
 		e.state, e.checkResume = media.Ready, false
 	}
-	e.resumeTime = seconds
 }
 
 func (e *mfEngine) picture(changed bool) (media.Picture, bool, bool) {
