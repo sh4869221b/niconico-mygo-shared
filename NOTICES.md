@@ -21,9 +21,11 @@
 
 [MyGo v0.11.1](https://github.com/egoist/mygo/tree/a6b1443931c10e6308c5fec726ec9544ee54bba5) を基に [Desktop で改修したソース](https://github.com/sh4869221b/niconico-desktop-mygo/tree/e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac/dependencies/mygo) を利用しています。Copyright (c) 2026 MyGo contributors、[MIT ライセンス本文](mygo/LICENSE)。Desktop v0.4.19 時点の Git tree `fe092b3e7ccaacb41f988add71c026b75ba0c33d` から #220 の先頭フレーム再読み込み修正を取り込んだ `af9b08c80cb5e5f33319166aaf3b56739bba7386` です。
 
-`mygo/` は上記ツリーの実装、組み込みデータ、テスト（動画 2 点を含む）、ライセンスの計 774 ファイルです。Go ファイル中のパッケージパスを本モジュールに合わせて置換しています。元の go.mod、開発ツール・リポジトリ設定と説明文書の計 10 ファイルは除外しています。対象の一覧と移植手順は [tools/import-mygo.py](tools/import-mygo.py) にあります。テスト動画はアプリの実行ファイルに組み込まれません。
+`mygo/` に取り込んだのは上記ツリーの実装、組み込みデータ、テスト（動画 2 点を含む）、ライセンスの計 774 ファイルです。Go ファイル中のパッケージパスを本モジュールに合わせて置換しています。元の go.mod、開発ツール・リポジトリ設定と説明文書の計 10 ファイルは除外しています。対象の一覧と移植手順は [tools/import-mygo.py](tools/import-mygo.py) にあります。テスト動画はアプリの実行ファイルに組み込まれません。
 
-共有版の [Windows 用パッチ](tools/windows-rate.patch) は `ui/video/mf_windows.go` と `ui/video/mf_rate_windows_test.go` の 2 ファイルに適用します。再生速度の変更後に ARM64 で時刻と映像が停止する問題と、一時停止からの再開時に選択した速度が失われる問題を対象としています。
+共有版の [Windows 用の再生速度パッチ](tools/windows-rate.patch) は `ui/video/mf_windows.go` と `ui/video/mf_rate_windows_test.go` の 2 ファイルに適用します。再生速度の変更後に ARM64 で時刻と映像が停止する問題と、一時停止からの再開時に選択した速度が失われる問題を対象としています。
+
+続いて [バッファリング状態の修正](tools/windows-buffering.patch) を同じ `ui/video/mf_windows.go` に適用します。映像が再び進んでも再バッファ中の表示が残る場合に対応します。共有版の回帰テスト `ui/video/mf_buffering_windows_test.go` を 1 ファイル追加し、合計 775 ファイルです。
 
 ## ビルドに関連する通知
 

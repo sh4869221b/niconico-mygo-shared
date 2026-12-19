@@ -1,0 +1,144 @@
+diff --git a/mygo/ui/video/mf_buffering_windows_test.go b/mygo/ui/video/mf_buffering_windows_test.go
+new file mode 100644
+index 0000000..45902ba
+--- /dev/null
++++ b/mygo/ui/video/mf_buffering_windows_test.go
+@@ -0,0 +1,87 @@
++//go:build windows && (amd64 || arm64)
++
++package video
++
++import (
++	"math"
++	"testing"
++	"time"
++
++	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/media"
++)
++
++func TestMediaFoundationHLSWait(t *testing.T) {
++	e := mfEngine{state: media.Ready}
++	wakes := 0
++	e.SetWake(func() { wakes++ })
++	check := func(label string, want media.State) {
++		t.Helper()
++		if got, err := e.State(); got != want || err != nil {
++			t.Fatalf("%s: state %v, err %v; want %v", label, got, err, want)
++		}
++	}
++
++	// WAITING followed by CANPLAYTHROUGH, without PLAYING or CANPLAY.
++	// Queued pictures can still arrive at a stationary clock.
++	e.event(eventWaiting, 0, 0)
++	e.observeResume(4, true)
++	e.event(eventCanPlayThrough, 0, 0)
++	e.observeResume(5.25, false)
++	e.observeResume(5.25, true)
++	check("stalled", media.Buffering)
++	if wakes != 1 {
++		t.Fatalf("got %d wakes, want just the wait", wakes)
++	}
++	e.event(eventCanPlayThrough, 0, 0)
++	e.observeResume(5.3, false)
++	check("clock without a picture", media.Buffering)
++	e.observeResume(5.3, true)
++	check("advancing", media.Ready)
++
++	// A second wait cancels a pending recovery, even if a clock read
++	// was in progress when the event arrived.
++	e.event(eventWaiting, 0, 0)
++	e.event(eventCanPlayThrough, 0, 0)
++	e.observeResume(6, true)
++	e.event(eventWaiting, 0, 0)
++	e.observeResume(6.1, true)
++	e.observeResume(6.2, true)
++	check("waiting again", media.Buffering)
++	e.event(eventCanPlayThrough, 0, 0)
++	e.observeResume(6.3, true)
++	e.seekSince = time.Now()
++	e.observeResume(9, true)
++	check("seeking", media.Buffering)
++	e.event(eventSeeked, 0, 0)
++	for _, clock := range []float64{math.NaN(), -1, 9, math.Inf(1), 9} {
++		e.observeResume(clock, true)
++		check("paused after seek", media.Buffering)
++	}
++	e.observeResume(9.1, true)
++	check("resumed after seek", media.Ready)
++}
++
++func TestMediaFoundationHLSWaitOtherEvents(t *testing.T) {
++	for _, tc := range []struct {
++		event uint32
++		want  media.State
++	}{
++		{eventPlaying, media.Ready},
++		{eventCanPlay, media.Ready},
++		{eventEnded, media.Ended},
++		{eventError, media.Failed},
++	} {
++		e := mfEngine{state: media.Ready}
++		e.event(eventWaiting, 0, 0)
++		e.event(eventCanPlayThrough, 0, 0)
++		e.observeResume(1, true)
++		e.event(tc.event, 0, 0)
++		if got, _ := e.State(); got != tc.want {
++			t.Fatalf("event %d: got %v, want %v", tc.event, got, tc.want)
++		}
++		e.observeResume(2, true)
++		if got, _ := e.State(); got != tc.want {
++			t.Fatalf("event %d: got %v, want %v", tc.event, got, tc.want)
++		}
++	}
++}
+diff --git a/mygo/ui/video/mf_windows.go b/mygo/ui/video/mf_windows.go
+index ae9f28c..f86e4b7 100644
+--- a/mygo/ui/video/mf_windows.go
++++ b/mygo/ui/video/mf_windows.go
+@@ -147,0 +148 @@ const (
++	eventCanPlayThrough = 15
+@@ -286,0 +288,4 @@ type mfEngine struct {
++	// After a wait, some HLS streams only report can-play-through.
++	// Compare a later picture's clock with the first sample after it.
++	checkResume bool
++	resumeTime  float64 // seconds, negative before the first sample
+@@ -447,0 +453 @@ func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {
++		e.checkResume = false
+@@ -451,0 +458 @@ func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {
++		e.checkResume = false
+@@ -456,0 +464 @@ func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {
++		e.resumeTime = -1 // a seek is not evidence of playback
+@@ -468,0 +477,5 @@ func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {
++	case eventCanPlayThrough:
++		if e.state == media.Buffering && !e.checkResume {
++			e.checkResume, e.resumeTime = true, -1
++		}
++		fallthrough // no state change or extra wake
+@@ -517,0 +531,2 @@ func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {
++	watching := e.resumePendingLocked()
++	firstSample := watching && e.resumeTime < 0
+@@ -570,0 +586,6 @@ func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {
++	// A queued picture can arrive while the clock is still stalled.
++	// Take a baseline even without a picture, then check only successful
++	// transfers. Keep the native call outside the event lock.
++	if firstSample || watching && changed {
++		e.observeResume(callGetDouble(e.engine, engineGetCurrentTime), changed)
++	}
+@@ -593,0 +615,17 @@ func (e *mfEngine) captureFrame() bool {
++func (e *mfEngine) resumePendingLocked() bool {
++	return e.checkResume && e.state == media.Buffering && e.seekSince.IsZero() && !e.closed
++}
++
++func (e *mfEngine) observeResume(seconds float64, transferred bool) {
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	if !e.resumePendingLocked() || !(seconds >= 0 && seconds < float64(math.MaxInt64)/float64(time.Second)) {
++		return
++	}
++	if e.resumeTime < 0 || seconds < e.resumeTime {
++		e.resumeTime = seconds
++	} else if transferred && seconds > e.resumeTime {
++		e.state, e.checkResume = media.Ready, false
++	}
++}
++
