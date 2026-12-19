@@ -33,29 +33,33 @@ func BenchmarkFixedBurst(b *testing.B) {
 				}
 				rows[i] = timedComment{Body: body, Commands: []string{[]string{"ue", "shita"}[i%2]}}
 			}
-			cues := makeDanmakuCues(rows)
-			b.ReportAllocs()
-			var glyphs, capacity int
-			for b.Loop() {
-				b.StopTimer()
-				var d Overlay
-				rec := ui.NewRecorder(func(c *ui.Context) {
-					d.Draw(c, ui.Rect{W: 960, H: 540}, cues, 700, nil)
-				}, ui.RecorderOptions{Width: 960, Height: 540})
-				b.StartTimer()
-				frame := rec.Frame(0)
-				b.StopTimer()
-				glyphs, capacity = len(frame.Glyphs), cap(frame.Glyphs)
-				rec.Close()
-				if len(d.Active) != len(rows) || glyphs == 0 {
-					b.Fatal("empty or incomplete burst")
-				}
-				b.StartTimer()
-			}
-			b.ReportMetric(float64(glyphs), "glyphs")
-			b.ReportMetric(float64(capacity), "capacity")
+			benchmarkBurstFrame(b, rows)
 		})
 	}
+}
+
+func benchmarkBurstFrame(b *testing.B, rows []timedComment) {
+	cues := makeDanmakuCues(rows)
+	b.ReportAllocs()
+	var glyphs, capacity int
+	for b.Loop() {
+		b.StopTimer()
+		var d Overlay
+		rec := ui.NewRecorder(func(c *ui.Context) {
+			d.Draw(c, ui.Rect{W: 960, H: 540}, cues, 700, nil)
+		}, ui.RecorderOptions{Width: 960, Height: 540})
+		b.StartTimer()
+		frame := rec.Frame(0)
+		b.StopTimer()
+		glyphs, capacity = len(frame.Glyphs), cap(frame.Glyphs)
+		rec.Close()
+		if len(d.Active) != len(rows) || glyphs == 0 {
+			b.Fatal("empty or incomplete burst")
+		}
+		b.StartTimer()
+	}
+	b.ReportMetric(float64(glyphs), "glyphs")
+	b.ReportMetric(float64(capacity), "capacity")
 }
 
 // First times the first frame of a fresh overlay and recorder (the process
@@ -272,4 +276,19 @@ func BenchmarkScrollingBurst(b *testing.B) {
 	}
 	b.ReportMetric(float64(glyphs), "glyphs")
 	b.ReportMetric(float64(growths), "growths")
+}
+
+// Record a scrolling burst as its first letters enter the viewport.
+// Keep the spacing in layout and report the retained scene capacity.
+func BenchmarkScrollingArt(b *testing.B) {
+	for _, count := range []int{1500, 15000} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			body := "左" + strings.Repeat("　", 78) + "右"
+			rows := make([]timedComment, count)
+			for i := range rows {
+				rows[i] = timedComment{Body: body, VposMs: 1000}
+			}
+			benchmarkBurstFrame(b, rows)
+		})
+	}
 }
