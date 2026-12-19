@@ -304,3 +304,43 @@ func BenchmarkScrollingArt(b *testing.B) {
 		})
 	}
 }
+
+// Advance the media clock at twice real time on a 60 Hz recorder. All
+// labels stay visible, including columns with no duplicate positions.
+func BenchmarkScrollingRedraw(b *testing.B) {
+	for _, tc := range []struct {
+		name                  string
+		count, kinds, perTick int
+	}{
+		{"Single", 160, 1, 160},
+		{"Repeated", 1500, 5, 1500},
+		{"Distinct", 1500, 1500, 1500},
+		{"Staggered", 640, 1, 50},
+		{"Scattered", 640, 1, 9},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			rows := make([]timedComment, tc.count)
+			for i := range rows {
+				rows[i] = timedComment{Body: fmt.Sprintf("弾幕 %04d", i%tc.kinds), VposMs: 3100 + int64(i/tc.perTick)*10}
+			}
+			cues := makeDanmakuCues(rows)
+			var d Overlay
+			var ms int64 = 3950
+			rec := ui.NewRecorder(func(c *ui.Context) {
+				d.Draw(c, ui.Rect{W: 960, H: 540}, cues, ms, nil)
+			}, ui.RecorderOptions{Width: 960, Height: 540})
+			defer rec.Close()
+			first := len(rec.Frame(0).Glyphs)
+			if first == 0 || len(d.Active) != tc.count {
+				b.Fatal("incomplete wave")
+			}
+			b.ReportAllocs()
+			var glyphs int64
+			for i := 1; b.Loop(); i++ {
+				ms = 3950 + int64(i%60)*2000/60
+				glyphs += int64(len(rec.Frame(time.Duration(i) * time.Second / 60).Glyphs))
+			}
+			b.ReportMetric(float64(glyphs)/float64(b.N), "glyphs/op")
+		})
+	}
+}
