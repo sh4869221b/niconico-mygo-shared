@@ -1,0 +1,62 @@
+diff --git a/mygo/ui/video/mf_rate_windows_test.go b/mygo/ui/video/mf_rate_windows_test.go
+index 36ef4a0..41c5d94 100644
+--- a/mygo/ui/video/mf_rate_windows_test.go
++++ b/mygo/ui/video/mf_rate_windows_test.go
+@@ -20,2 +20,2 @@ func TestMediaFoundationPlaybackRate(t *testing.T) {
+-	var queries, writes int
+-	var queriedRate, setRate float64
++	var queries, writes, defaults int
++	var queriedRate, setRate, resumeRate float64
+@@ -22,0 +23,5 @@ func TestMediaFoundationPlaybackRate(t *testing.T) {
++		engineSetDefaultRate: syscall.NewCallback(func(_, rate uintptr) uintptr {
++			defaults++
++			resumeRate = math.Float64frombits(uint64(rate))
++			return 0
++		}),
+@@ -50,0 +56,3 @@ func TestMediaFoundationPlaybackRate(t *testing.T) {
++	if defaults != 1 || resumeRate != 1.5 {
++		t.Fatalf("accepted rate not saved for resume: writes %d, rate %g", defaults, resumeRate)
++	}
+@@ -58,0 +67,3 @@ func TestMediaFoundationPlaybackRate(t *testing.T) {
++	if defaults != 1 || resumeRate != 1.5 {
++		t.Fatalf("rejected rate changed resume: writes %d, rate %g", defaults, resumeRate)
++	}
+@@ -90 +101 @@ func TestMediaFoundationPlaybackRateOnLocalVideo(t *testing.T) {
+-	const getPlaybackRate = 23 // IMFMediaEngine::GetPlaybackRate
++	const getDefaultPlaybackRate, getPlaybackRate = 21, 23
+@@ -101 +112,2 @@ func TestMediaFoundationPlaybackRateOnLocalVideo(t *testing.T) {
+-			return callGetDouble(mf.engine, getPlaybackRate) == rate
++			return callGetDouble(mf.engine, getPlaybackRate) == rate &&
++				callGetDouble(mf.engine, getDefaultPlaybackRate) == rate
+@@ -103 +115,2 @@ func TestMediaFoundationPlaybackRateOnLocalVideo(t *testing.T) {
+-			t.Fatalf("Media Foundation kept rate %g after selecting %g", callGetDouble(mf.engine, getPlaybackRate), rate)
++			t.Fatalf("after selecting %g: current %g, default %g", rate,
++				callGetDouble(mf.engine, getPlaybackRate), callGetDouble(mf.engine, getDefaultPlaybackRate))
+diff --git a/mygo/ui/video/mf_windows.go b/mygo/ui/video/mf_windows.go
+index c5719f1..ae9f28c 100644
+--- a/mygo/ui/video/mf_windows.go
++++ b/mygo/ui/video/mf_windows.go
+@@ -863 +863,12 @@ func (e *mfEngine) SetRate(r float64) {
+-	callSetDouble(e.engine, engineSetPlaybackRate, r)
++	e.setCurrentRate(r)
++}
++
++func (e *mfEngine) setCurrentRate(r float64) uintptr {
++	result := callSetDouble(e.engine, engineSetPlaybackRate, r)
++	if runtime.GOARCH == "arm64" && !failed(result) {
++		// On ARM64 a single accepted change can leave both the clock and
++		// picture frozen even though GetPlaybackRate reports r. Reassert
++		// it once. The first call already committed the change.
++		callSetDouble(e.engine, engineSetPlaybackRate, r)
++	}
++	return result
+@@ -866,2 +876,0 @@ func (e *mfEngine) SetRate(r float64) {
+-// TrySetRate only changes the current rate. The default is used when a source
+-// opens; callers that replace a source reapply the chosen rate after startup.
+@@ -872 +881 @@ func (e *mfEngine) TrySetRate(r float64) error {
+-	result := callSetDouble(e.engine, engineSetPlaybackRate, r)
++	result := e.setCurrentRate(r)
+@@ -875,0 +885,3 @@ func (e *mfEngine) TrySetRate(r float64) error {
++	// Play resumes at the default rate. Only update it once the current
++	// rate has been accepted, so a rejected choice cannot affect resume.
++	callSetDouble(e.engine, engineSetDefaultRate, r)
