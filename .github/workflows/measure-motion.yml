@@ -41,11 +41,11 @@ jobs:
             git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
             if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
             $players = @()
-            foreach ($entry in @('v0.2.3','36b0d9de60f85290d9bd97f11724c7f3e78e8b7d')) {
+            foreach ($entry in @('v0.2.3')) {
               $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
               $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
               git worktree add --detach $src $entry
-              if ($LASTEXITCODE) {throw 'Cannot stage reference'}
+              if ($LASTEXITCODE -or (git -C $src rev-parse HEAD) -ne '683b60690f7e1600faccb1fa3ec99dc32e5b8065') {throw 'Cannot stage reference'}
               python "$harness/player.py" $app $local $src $dir
               if ($LASTEXITCODE) {throw 'Trace setup failed'}
               Push-Location $local
