@@ -53,3 +53,30 @@ func BenchmarkDanmakuSeekLanes(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkFixedSequence(b *testing.B) {
+	for _, mode := range []string{"Top", "Alternating", "VariableWidth"} {
+		b.Run(mode, func(b *testing.B) {
+			items := fixedSequence(4200)
+			for i := 128; i < len(items); i++ {
+				switch mode {
+				case "Alternating":
+					if i%2 == 0 {
+						items[i].position = Bottom
+					}
+					items[i].Height = float32(21 + i%5*5)
+				case "VariableWidth":
+					items[i].Width += float32(i%7) * 8
+				}
+			}
+			d, cues := measuredOverlay(960, 540, items)
+			b.ReportAllocs()
+			for b.Loop() {
+				d.placement.restart(cues, 0, true)
+				for i, c := range cues {
+					d.placeCue(cues, i, d.MeasureCue(c), nil)
+				}
+			}
+		})
+	}
+}

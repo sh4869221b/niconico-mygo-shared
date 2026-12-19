@@ -25,6 +25,10 @@ type placement struct {
 	fixed, scrolling []*placementGroup
 	// Scratch for one placement. No glyphs or source text are retained.
 	edges, scratch []overlapEdge
+	// Conflicts before bottom reflection for adjacent fixed captions:
+	// earlier fixed labels alone, then with crossing paths included.
+	fixedRun, withPaths coverage
+	fixedNext           int // eligible successor, or zero
 }
 
 // In an opening burst all moving labels enter together and cover the
@@ -148,6 +152,7 @@ func (p *placement) restart(cues []Cue, ms int64, resized bool) int {
 		clear(p.boxes)
 		p.occupied = p.occupied[:0]
 		p.noFit = [2]float32{}
+		p.fixedNext = 0
 		p.resetMoving()
 		p.fixed, p.scrolling = nil, nil
 		p.fixedOrder = p.fixedOrder[:0]
@@ -242,6 +247,8 @@ func (p *placement) place(cues []Cue, i, end int, m Metrics, width, height float
 	c := &p.boxes[i]
 	c.Box = Box{Row: cue.Row, Start: cue.Start, End: cue.End, Width: m.Width, Height: m.Height}
 	c.position = cue.Style.Position
+	next := p.fixedNext
+	p.fixedNext = 0
 	if c.Width <= 0 || c.Height <= 0 {
 		return c.Box
 	}
@@ -250,7 +257,7 @@ func (p *placement) place(cues []Cue, i, end int, m Metrics, width, height float
 		if p.burst {
 			p.edges = append(p.edges, p.occupied...)
 		} else {
-			p.collectConflicts(cues, i, end, width, height)
+			p.collectConflicts(cues, i, end, next, width, height)
 		}
 		if c.position == Bottom {
 			// Search from the bottom using the same preferred-edge rule.
@@ -277,25 +284,53 @@ func (p *placement) place(cues []Cue, i, end int, m Metrics, width, height float
 	return c.Box
 }
 
-func (p *placement) collectConflicts(cues []Cue, i, end int, width, height float32) {
+func (p *placement) collectConflicts(cues []Cue, i, end, next int, width, height float32) {
 	c := &p.boxes[i]
 	margin := max(4, height/30)
-	fixedEnd := i
 	if c.position == Scroll {
-		fixedEnd = end
 		p.moving[0].collect(p, cues, i, width, LabelWidthAllowance, false)
 		p.moving[1].collect(p, cues, i, width, margin, true)
-	} else {
-		// A later fixed caption avoids moving labels that were already
-		// placed before it got priority.
-		for _, group := range p.scrolling {
+		for _, group := range p.fixed {
 			group.collect(p, *c, end, width, margin)
 		}
-	}
-	for _, group := range p.fixed {
-		group.collect(p, *c, fixedEnd, width, margin)
+		return
 	}
 
+	// Consecutive fixed captions with identical timing block each
+	// other at every width. Only reuse normal entrances: priority
+	// reservations have a different cutoff for moving predecessors.
+	reuse := end == i && i > 0 && i == next
+	more := end == i && i+1 < len(cues) && cues[i+1].Style.Position != Scroll &&
+		cues[i+1].Start == c.Start && cues[i+1].End == c.End
+	if more {
+		p.fixedNext = i + 1
+	}
+	if reuse {
+		p.fixedRun.add(p.boxes[i-1].band, 1)
+	} else {
+		for _, group := range p.fixed {
+			group.collect(p, *c, i, width, margin)
+		}
+		if more {
+			p.fixedRun = append(p.fixedRun[:0], p.edges...)
+		}
+	}
+
+	// Equal widths also meet exactly the same scrolling labels.
+	if reuse && len(p.scrolling) > 0 && p.boxes[i-1].Width == c.Width {
+		p.withPaths.add(p.boxes[i-1].band, 1)
+		p.edges = append(p.edges, p.withPaths...)
+		return
+	}
+	if reuse {
+		p.edges = append(p.edges, p.fixedRun...)
+	}
+	for _, group := range p.scrolling {
+		group.collect(p, *c, end, width, margin)
+	}
+	if more && len(p.scrolling) > 0 {
+		p.withPaths = append(p.withPaths[:0], p.edges...)
+	}
 }
 
 // The signed gap of two linearly moving intervals over their shared

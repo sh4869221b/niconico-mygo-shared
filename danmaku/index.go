@@ -38,7 +38,8 @@ func (b *coverage) change(y float32, delta int32) {
 		return
 	}
 	(*b)[k].delta += delta
-	if (*b)[k].delta == 0 {
+	// A fixed run can also carry optional margins from crossing paths.
+	if (*b)[k].delta == 0 && (*b)[k].extra == 0 {
 		*b = slices.Delete(*b, k, k+1)
 	}
 }
