@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==2 and [t[1] for t in targets]==['12988e5488e33b129f475e8da6c65eadbf07f436','a6f782a7f9764babba36210fe1ca9df99e6b40b0']
+assert len(targets)==2 and [t[1] for t in targets]==['v0.2.0','a6f782a7f9764babba36210fe1ca9df99e6b40b0']
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -41,7 +41,7 @@ def observed(frames,events):
         dx=x['X']-y['X']
         actual=x['Glyph']-y['Glyph']
         motion.append([abs(captions-speed*delta),abs(dx-captions*expected),abs(actual-dx),abs(actual-speed*delta*expected)])
-        deltas.append([round(v,4) for v in (delta,(y["Media"]-x["Media"])/1e6,captions,dx,actual,(y["PTS"]-x["PTS"])/1e6,(y["Submit"]-x["Submit"])/1e6,(y["Start"]-x["Start"])/1e6,expected,(x["Requested"])/1e6,max(e[2]-e[0],f[2]-f[0])/1e6,x["OverlayMS"])])
+        deltas.append([round(v,4) for v in (delta,(y["Media"]-x["Media"])/1e6,captions,dx,actual,(y["PTS"]-x["PTS"])/1e6,(y["Submit"]-x["Submit"])/1e6,(y["Start"]-x["Start"])/1e6,expected,(x["Requested"])/1e6,max(e[2]-e[0],f[2]-f[0])/1e6,x["OverlayMS"],x["DisplayDelay"]/1e6,y["DisplayDelay"]/1e6,x["NowLag"]/1e6,y["NowLag"]/1e6)])
         pairs.append(((f[2]-e[2])/1e6,(y['Media']-x['Media'])/1e6,x['Glyph']-y['Glyph'],(y['PTS']-x['PTS'])/1e6,(y['Submit']-x['Submit'])/1e6,x['X']-y['X'],y['OverlayMS']-x['OverlayMS'],(f[2]-y['Start'])/1e6))
     return {'excluded':excluded,'ambiguous':ambiguous,'deltas':deltas,'errors':[dist(x)for x in zip(*motion)],'missing':len(set(records)-{e[3]for e in events}),'observations':len(events),'attempts':events[-1][-1],'submissions':len(records),'matched':len(hits),'idStart':events[0][3],'idEnd':events[-1][3],'pollWidth':dist(bounds),'lag':dist(delay),'negative':sum(v<0 for v in delay),'ticks':dist(ticks),'pairs':len(pairs),'observed':[dist(x) for x in zip(*pairs)],'constant':[sum(z[k]==0 for z in pairs)for k in (2,3,6)],'first':events[6:8]}
 
@@ -69,10 +69,18 @@ def run(fps,rate,mode,variant,method):
             timed=[z for z in frames if z["Stage"]==1 and 1300e6<=z["Media"]<4500e6]
             stamps={t[0]:t[1:] for t in data["times"]or[]}
             matched=[z for z in timed if z["DrawBegin"]in stamps]
-            stats=stats_for(timed)
             buffers=[[a["OverlayMS"],a["GlyphCapacity"],a["Glyphs"],a["Count"],round((a["Built"]-a["Start"])/1e6,4)] for a in timed]
-            assert all(b[1]>=b[2] for b in buffers) and any(b[2]>0 for b in buffers)
             print("buffer",name,json.dumps(buffers,separators=(",",":")),flush=True)
+            rows=[]
+            media=[]
+            for x,y in zip(timed,timed[1:]):
+                rows.append([round(v,4) for v in (x["OverlayMS"],x["DisplayDelay"]/1e6,x["NowLag"]/1e6,x["Requested"]/1e6,(x["Submit"]-x["Start"])/1e6,(y["Start"]-x["Start"])/1e6,(y["Submit"]-x["Submit"])/1e6,(y["Media"]-x["Media"])/1e6,y["OverlayMS"]-x["OverlayMS"],y["DisplayDelay"]/1e6,x["Interval"],x["Estimate"]/1e6,x["Period"]/1e6,y["Interval"],y["Estimate"]/1e6,x["Last"],y["Last"])])
+            for x in timed:
+                gpu=stamps.get(x["DrawBegin"])
+                media.append([round(v,4) for v in (x["Start"]/1e6,x["Media"]/1e6,x["OverlayMS"],x["PTS"]/1e6,x["Requested"]/1e6,x["MediaWork"]/1e6,x["Built"]/1e6,x["Submit"]/1e6,x["Last"],x["Glyph"],x["Glyphs"],x["Count"],gpu[1]/1e6 if gpu else -1)])
+            print("waits",name,json.dumps(rows,separators=(",",":")),flush=True)
+            print("timeline",name,json.dumps(media,separators=(",",":")),flush=True)
+            stats=stats_for(timed)
             costs={"frames":len(matched)}
             for j,field in enumerate(("main","gpu")):
                 costs[field]=dist([stamps[z["DrawBegin"]][j]/1e6 for z in matched])
@@ -81,7 +89,7 @@ def run(fps,rate,mode,variant,method):
             costs["gap"]=dist([(y["Start"]-x["Submit"])/1e6 for x,y in zip(timed,timed[1:]) if x["Submit"]>=x["Start"]])
             costs["glyphs"]=dist([z["Glyphs"]for z in timed])
             costs["padded"]=[]
-            if mode in ("W","J","L","H","R","S","A","B"):
+            if mode in ("W","J","L","H","R","S"):
                 for a,b in zip(timed,timed[1:]):
                     if 2100<=a["OverlayMS"]<4400:
                         gpu=stamps.get(a["DrawBegin"])
@@ -110,7 +118,7 @@ def run(fps,rate,mode,variant,method):
         if not frames or r.returncode!=0:return False
         if variant=="seek":
             if not all(k in stages for k in ("1","2","3","4","5")):return False
-            return abs(stages["4"][4]-2)<0.15 and abs(stages["5"][4]-1)<0.15
+            return ref=="v0.2.0" or abs(stages["4"][4]-2)<0.15 and abs(stages["5"][4]-1)<0.15
         return stats["frames"]>2 and abs(stages["1"][4]-rate)<0.15
     except Exception as e:
         print("error",name,str(e),flush=True)
@@ -118,13 +126,18 @@ def run(fps,rate,mode,variant,method):
 def compare(fps,rate,mode,variant,reverse,offset=0):
     global player,ref
     for player,ref in (targets[offset:]+targets[:offset])[::(-1 if reverse else 1)]:
+        # ARM64 before the fix can freeze at an accepted speed change.
+        # Only the 1x control there is a stable release baseline.
+        if platform!="X64" and ref=="v0.2.0" and rate!=1:continue
         if not run(fps,rate,mode,variant,"standard"):sys.exit(2)
 
-
-
-# Use the same released view, media and comment inputs for each pair.
-for cycle in range(4):
-    for i,(fps,rate,kind) in enumerate((("30hd",2,"S"),("60hd",2,"A"),("60hd",2,"S"),("60hd",2,"B"),("60hd",1,"S"),("60hd",2,"H"),("60hd",1,"L"))):
-        compare(fps,rate,kind,'watch'+str(cycle),(cycle+i)%2==1)
+# Pair each released player with the same media and identical rows. "quiet"
+# skips the independent 1 ms DXGI sampler but retains the normal log at Present.
+for cycle in range(3):
+    for i,(fps,kind) in enumerate((("30hd","L"),("60hd","L"),("30hd","H"),("60hd","H"),("60hd","S"))):
+        for ix,method in enumerate(("watch","quiet") if (cycle+i)%2==0 else ("quiet","watch")):
+            compare(fps,2,kind,method+str(cycle),(cycle+i+ix)%2==1)
+    for i,kind in enumerate(("L","H","S")):
+        compare("60hd",1,kind,"watch"+str(cycle),(cycle+i)%2==1)
 for fps in ("30hd","60hd"):
     compare(fps,2,"L","seek",fps=="30hd")

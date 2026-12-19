@@ -1,11 +1,13 @@
 package d3d11
 
 import (
+	"os"
 	"time"
 	"unsafe"
 )
 
 var MotionEpoch time.Time
+var observeReports = os.Getenv("DXGI_OBSERVE") == "1"
 var stopped chan struct{}
 var sampled chan [][8]int64
 
@@ -13,7 +15,7 @@ var sampled chan [][8]int64
 // the UI with a DwmFlush. The last negative and first positive observations
 // bracket the report. Neither one is the timestamp of the panel scan-out.
 func observeSwap(chain uintptr) {
-	if stopped != nil || MotionEpoch.IsZero() {
+	if !observeReports || stopped != nil || MotionEpoch.IsZero() {
 		return
 	}
 	stopped = make(chan struct{})

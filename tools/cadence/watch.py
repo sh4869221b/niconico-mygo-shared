@@ -72,6 +72,7 @@ import (
   "time"
   "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
 )
+var DisplayDelay time.Duration
 func CompletedTimes()[][3]int64{return d3d11.MotionTimes}
 func SoftwareRenderer()bool{return d3d11.MotionWarp}
 func Timing(t time.Time)(int64,int64){return d3d11.DrawBegin.Sub(t).Nanoseconds(),d3d11.DrawEnd.Sub(t).Nanoseconds()}
@@ -96,6 +97,12 @@ func (h *Context) MotionRequest()(time.Duration,float32) {
  return at.Sub(c.now),rt.host.refreshRate()
 }
 ''')
+# Timestamp only. The native deadline and renderer policy are unchanged.
+rt="mygo/ui/runtime.go"
+src=(base/rt).read_text(encoding="utf-8")
+tag='if t := rt.frameAt; !t.IsZero() {'
+assert src.count(tag)==1
+put(rt,src.replace(tag,"DisplayDelay=0; "+tag+" DisplayDelay=rt.now().Sub(t);"))
 video="mygo/ui/video/mf_windows.go"
 src=(base/video).read_text(encoding="utf-8")
 token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"
