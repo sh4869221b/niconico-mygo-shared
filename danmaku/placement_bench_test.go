@@ -17,6 +17,9 @@ func BenchmarkDanmakuLanes(b *testing.B) {
 		if j == 0 {
 			p.restart(cues, 0, true)
 		}
+		if cues[j].Style.Position == Scroll {
+			p.fixedPath(cues, j)
+		}
 		p.place(cues, j, j, Metrics{Width: float32(30 + i%999), Height: float32(17 + i%44)}, 960, 540)
 	}
 }

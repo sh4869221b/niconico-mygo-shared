@@ -146,3 +146,34 @@ func BenchmarkOverlayRebuild(b *testing.B) {
 		})
 	}
 }
+
+// A small visible group precedes a large burst of future fixed captions.
+// Refilter before each frame to include rebuilding the placement indexes.
+func BenchmarkFixedReservation(b *testing.B) {
+	for _, moving := range []int{1, 64} {
+		b.Run(fmt.Sprint(moving), func(b *testing.B) {
+			rows := make([]timedComment, 15000)
+			for i := range rows {
+				if i < moving {
+					rows[i] = timedComment{Body: "流れる", VposMs: 1000}
+				} else {
+					rows[i] = timedComment{Body: "固定テキスト", VposMs: 2400, Commands: []string{"ue"}}
+				}
+			}
+			cues := makeDanmakuCues(rows)
+			var d Overlay
+			r := ui.Rect{W: 960, H: 540}
+			rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, r, cues, 0, nil) }, ui.RecorderOptions{Width: 960, Height: 540})
+			defer rec.Close()
+			rec.Frame(0)
+			b.ReportAllocs()
+			for i := 1; b.Loop(); i++ {
+				d.Refilter()
+				rec.Frame(time.Duration(i) * time.Second / 60)
+			}
+			if len(d.Active) != moving {
+				b.Fatal(len(d.Active))
+			}
+		})
+	}
+}

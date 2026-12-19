@@ -128,6 +128,14 @@ func (s *scrollIndex) collect(p *placement, cues []Cue, i int, width, margin flo
 		if end < len(cues) && cues[end].Start < until {
 			end = firstEntrance(cues, until)
 		}
+		// Fixed captions never enter this index. A burst at either
+		// edge can dwarf the few moving paths that need buckets.
+		for base < i && cues[base].Style.Position != Scroll {
+			base++
+		}
+		for end > i+1 && cues[end-1].Style.Position != Scroll {
+			end--
+		}
 		*s = scrollIndex{base: base, clearAt: make([]clearanceBucket, end-base), released: make([]coverage, end-base+1)}
 	}
 	cues = cues[s.base : s.base+len(s.clearAt)]

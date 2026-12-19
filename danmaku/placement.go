@@ -15,7 +15,9 @@ type placement struct {
 	burst            bool
 	occupied         coverage
 	boxes            []plannedComment
-	fixedOrder       []int
+	fixedOrder       []int // at most MeasuresPerFrame+1 upcoming fixed rows
+	fixedFrom        int   // moving entrance that last requested the window
+	fixedScanned     int   // next entrance to examine
 	cuts             []int64
 	cut, nextCut     int64
 	moving           [2]scrollIndex // actual width, then preferred horizontal margin
@@ -57,24 +59,42 @@ func commonCenter(cues []Cue) bool {
 // A long chain of displacements could require shaping the entire video
 // on a first seek. Break it at the same media times for playback and
 // seeking. Count expirations, not entrances: fixed and moving labels can
-// exit in a different order. Only timestamps are needed for this pass.
+// exit in a different order.
 const placementHistory = 192
 
 func placementCuts(cues []Cue) []int64 {
 	if len(cues) <= placementHistory {
 		return nil
 	}
-	ends := make([]int64, len(cues))
-	for i := range cues {
-		ends[i] = cues[i].End
+	// Cues are ordered by Start. All moving labels have one lifetime
+	// and both fixed positions share another. Merge their ordered ends
+	// directly, counting simultaneous expirations as a single event.
+	next := func(i int, moving bool) int {
+		for i < len(cues) && (cues[i].Style.Position == Scroll) != moving {
+			i++
+		}
+		return i
 	}
-	slices.Sort(ends)
 	var cuts []int64
-	started, base := 0, 0
-	for i, at := range ends {
-		ended := i + 1
-		if ended == len(cues) || ends[ended] == at {
-			continue
+	scroll, fixed := next(0, true), next(0, false)
+	started, ended, base := 0, 0, 0
+	for ended < len(cues) {
+		var at int64
+		if fixed == len(cues) || scroll < len(cues) && cues[scroll].End < cues[fixed].End {
+			at = cues[scroll].End
+		} else {
+			at = cues[fixed].End
+		}
+		for scroll < len(cues) && cues[scroll].End == at {
+			ended++
+			scroll = next(scroll+1, true)
+		}
+		for fixed < len(cues) && cues[fixed].End == at {
+			ended++
+			fixed = next(fixed+1, false)
+		}
+		if ended == len(cues) {
+			break
 		}
 		for started < len(cues) && cues[started].Start < at {
 			started++
@@ -123,11 +143,7 @@ func (p *placement) restart(cues []Cue, ms int64, resized bool) int {
 		p.moving = [2]scrollIndex{}
 		p.fixed, p.scrolling = nil, nil
 		p.fixedOrder = p.fixedOrder[:0]
-		for i, c := range cues {
-			if c.End > p.cut && c.Style.Position != Scroll {
-				p.fixedOrder = append(p.fixedOrder, i)
-			}
-		}
+		p.fixedFrom, p.fixedScanned = 0, 0
 	}
 	first := firstEntrance(cues, ms-ScrollLifetime+1)
 	for first < len(cues) && cues[first].End <= ms {
@@ -139,6 +155,30 @@ func (p *placement) restart(cues []Cue, ms int64, resized bool) int {
 		}
 	}
 	return first
+}
+
+// Only the next four fixed captions can have priority. A fifth
+// signals that a later caption may need to avoid this moving label.
+// Reuse the window as entrances advance and rescan it on a seek back.
+func (p *placement) fixedPath(cues []Cue, i int) []int {
+	if i < p.fixedFrom {
+		p.fixedOrder = p.fixedOrder[:0]
+		p.fixedScanned = 0
+	}
+	p.fixedFrom = i
+	for len(p.fixedOrder) > 0 && p.fixedOrder[0] < i {
+		p.fixedOrder = slices.Delete(p.fixedOrder, 0, 1)
+	}
+	p.fixedScanned = max(i+1, p.fixedScanned)
+	for len(p.fixedOrder) <= MeasuresPerFrame && p.fixedScanned < len(cues) &&
+		cues[p.fixedScanned].Start < cues[i].End {
+		j := p.fixedScanned
+		p.fixedScanned++
+		if cues[j].Style.Position != Scroll && cues[j].End > p.cut {
+			p.fixedOrder = append(p.fixedOrder, j)
+		}
+	}
+	return p.fixedOrder[:min(MeasuresPerFrame, len(p.fixedOrder))]
 }
 
 func (d *Overlay) placeCue(cues []Cue, i int, m Metrics, start *StartMetrics) Box {
@@ -153,8 +193,7 @@ func (d *Overlay) placeCue(cues []Cue, i int, m Metrics, start *StartMetrics) Bo
 	// and warm playback make exactly the same decisions.
 	end := i
 	if cues[i].Style.Position == Scroll {
-		first, _ := slices.BinarySearch(p.fixedOrder, i)
-		for _, j := range p.fixedOrder[first:min(first+MeasuresPerFrame, len(p.fixedOrder))] {
+		for _, j := range p.fixedPath(cues, i) {
 			if cues[j].Start >= cues[i].End {
 				break
 			}
@@ -223,6 +262,8 @@ func (p *placement) place(cues []Cue, i, end int, m Metrics, width, height float
 	} else if c.position != Scroll {
 		p.fixed = p.addGroup(p.fixed, i)
 	} else if len(p.fixedOrder) > MeasuresPerFrame {
+		// Only a fixed caption beyond the priority slots can still need
+		// this moving label in its conflict index.
 		p.scrolling = p.addGroup(p.scrolling, i)
 	}
 	return c.Box
