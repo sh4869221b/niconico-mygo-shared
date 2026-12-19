@@ -58,25 +58,34 @@ func ParseStyle(commands []string) Style {
 	s := Style{Size: DefaultFontSize, RGB: 0xffffff}
 	var position, size, color bool
 	for _, raw := range commands {
+		if position && size && color {
+			break
+		}
 		cmd := strings.ToLower(strings.TrimSpace(raw))
 		if !position {
 			switch cmd {
 			case "ue":
 				s.Position, position = Top, true
+				continue
 			case "shita":
 				s.Position, position = Bottom, true
+				continue
 			case "naka":
 				position = true
+				continue
 			}
 		}
 		if !size {
 			switch cmd {
 			case "big":
 				s.Size, size = 38, true
+				continue
 			case "small":
 				s.Size, size = 15, true
+				continue
 			case "medium":
 				size = true
+				continue
 			}
 		}
 		if !color {
