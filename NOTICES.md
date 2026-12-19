@@ -39,6 +39,8 @@
 
 [重なった移動コメントの描画の変更](tools/scrolling-label.patch) は `ui/text_label.go` と `ui/text_label_test.go` に適用します。同じ横座標に同じレイアウトが集中したときも、同じ描画命令内で縦座標・色・縁取り・透明度などが一致した字形を描画順に再利用します。
 
+[字形検索の変更](tools/label-key.patch) は `internal/text/label.go` と `internal/text/label_test.go` に適用します。拡大率と縁取り幅は同じ行の中で、文字の濃淡に関する設定は同じフォントが続く間だけ再利用します。字形番号と小数位置は文字ごとに照合します。
+
 ## ビルドに関連する通知
 
 [third_party/](third_party/) の本文は Niconeon v0.1.13 の同名ファイルです。アプリの配布時は使用したツールチェーンとモジュールのバージョンに合わせて同梱してください。

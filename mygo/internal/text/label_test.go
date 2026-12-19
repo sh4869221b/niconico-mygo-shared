@@ -166,3 +166,49 @@ func TestCenterLabelUsesWarmMeasureAndRejectsStaleLayout(t *testing.T) {
 		t.Fatal("did not reuse a prepared layout")
 	}
 }
+
+// A fallback font can share a size and glyph ID with the previous
+// font but use a different shade, even within one line.
+func TestCachedLabelRefreshesFontAndShade(t *testing.T) {
+	s := New()
+	defer s.CloseEngine()
+	s.engine()
+	s.EnableGlyphHints()
+	plain := &Font{Size: 24}
+	shaded := &Font{Size: 24, shaded: true}
+	thick := &Font{Size: 24, thickens: true}
+	s.subpixel = true
+	line := Line{}
+	for i, f := range []*Font{plain, plain, shaded, thick, plain} {
+		s.places[placeKey{f, 320, true}] = placement{n: 4, round: true}
+		// The first and last glyphs use the same subpixel phase.
+		line.Glyphs = append(line.Glyphs, Glyph{Font: f, X: float32(i + 1), ID: 42})
+	}
+	for i, shade := range []Shade{0, 0, Shades - 1, Thick} {
+		key := glyphKey{font: line.Glyphs[i].Font, id: 42, scale: 320,
+			subX: uint8((i + 1) % 4), subpixel: true, shade: shade, stroke: 40}
+		s.glyphs[key] = &atlasEntry{GlyphImage: GlyphImage{X: uint16(i + 10), OK: true}}
+		key.stroke = 0
+		s.glyphs[key] = &atlasEntry{GlyphImage: GlyphImage{X: uint16(i + 20), OK: true}}
+	}
+	var buf [5]LabelGlyph
+	lookup := func() []LabelGlyph {
+		out, _ := s.CachedLabel(buf[:], &line, scene.Rect{}, scene.Rect{W: 40, H: 20}, 1.25, 2, Thick, true)
+		return out
+	}
+	for range 2 {
+		got := lookup()
+		if len(got) != len(buf) {
+			t.Fatalf("got %d glyphs, want %d", len(got), len(buf))
+		}
+		for i, g := range got {
+			if g.Stroke.X != uint16(i%4+10) || g.Fill.X != uint16(i%4+20) {
+				t.Fatalf("wrong glyph images at %d: %+v", i, g)
+			}
+		}
+	}
+	line.Glyphs[1].Font = nil
+	if lookup() != nil {
+		t.Fatal("a missing font must still fall back")
+	}
+}
