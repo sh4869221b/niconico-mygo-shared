@@ -5,7 +5,7 @@ from sample import dist,stats_for
 sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 app,platform=sys.argv[1:3]
 targets=list(zip(sys.argv[3::2],sys.argv[4::2]))
-assert len(targets)==2 and [t[1] for t in targets]==['683b60690f7e1600faccb1fa3ec99dc32e5b8065','61ff190cbaf831fc4444139bd38271692a39e1b5']
+assert [t[1] for t in targets]==['683b60690f7e1600faccb1fa3ec99dc32e5b8065', '5627af86202b7fd9c3cf64cb2917bcd1b4df0873', '61ff190cbaf831fc4444139bd38271692a39e1b5']
 def observed(frames,events):
     # Compare only consecutive reported IDs with exactly one successful submission.
     if not events:return {'observations':0}
@@ -68,6 +68,8 @@ def run(fps,rate,mode,variant,method):
             ms=[x["Media"]/1e6 for x in z]
             span=(z[-1]["Start"]-z[0]["Start"])/1e6
             return [len(z),round(min(ms),1),round(max(ms),1),round(span,1),round((ms[-1]-ms[0])/span,3) if span>0 else 0,z[-1]["NativeRate"],z[-1]["DefaultRate"],z[-1]["NativePaused"],round(z[-1]["PTS"]/1e6,1),z[-1]["OverlayMS"]]
+        state=[[r["Start"],r["Media"],r["OverlayMS"],r["PTS"],r["Requested"],r["Built"],r["Submit"],r["Last"],r["Count"],r["NativeRate"],r["DefaultRate"],int(r["NativePaused"]),int(r["Buffer"]),int(r["Seeking"]),r["NativeReady"]] for r in frames if r["Stage"]==1]
+        print("events",name,json.dumps(state,separators=(",",":")),flush=True)
         stages={}
         for i in range(6):
             points=[z for z in frames if z["Stage"]==i]
@@ -138,16 +140,12 @@ def compare(fps,rate,mode,variant,reverse,offset=0):
     for player,ref in (targets[offset:]+targets[:offset])[::(-1 if reverse else 1)]:
         if not run(fps,rate,mode,variant,"standard"):errors.append((ref,fps,rate,mode,variant))
 
+
 errors=[]
-for cycle in range(4):
-    for i,(fps,kind) in enumerate((("30hd","L"),("60hd","L"),("30hd","H"),("60hd","H"),("60hd","V"),("60hd","Q"),("60hd","G"),("60hd","E"),("60hd","D"))):
-        methods=("watch",)
-        if fps=="60hd" and kind in ("H","Q","G"):
-            methods=("watch","quiet") if (cycle+i)%2==0 else ("quiet","watch")
-        for method in methods:
-            compare(fps,2,kind,method+str(cycle),(cycle+i+(method=="quiet"))%2==1)
-    for i,kind in enumerate(("L","H","V","Q","G","E","D")):
-        compare("60hd",1,kind,"watch"+str(cycle),(cycle+i)%2==1)
-for fps in ("30hd","60hd"):
-    compare(fps,2,"L","seek",fps=="30hd")
+for cycle in range(12):
+    cases=[("Q","watch"),("Q","quiet"),("H","watch"),("L","watch")]
+    cut=cycle % len(cases)
+    for i,(kind,method) in enumerate(cases[cut:]+cases[:cut]):
+        j=cases.index((kind,method))
+        compare("60hd",2,kind,method+str(cycle),((cycle//3+j)%2==1),(cycle+j)%3)
 if errors:print("diagnosis errors",json.dumps(errors),flush=True);sys.exit(2)
