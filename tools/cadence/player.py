@@ -55,7 +55,7 @@ s=s[:s.index('			if !initialized')]+'''            if !initialized && !stream.Pr
                advance()
             }
  '''+s[s.index('			r := ui.Rect{}'):]
-s=s.replace('PTS: lastPTS','PTS:video.MotionVideoPTS,Stage:stage,OverlayMS:overlay.Last').replace('overlay.Draw(c, r, cues, ms, nil)','').replace('a.Box.X(ms, r.W)','a.Box.X(overlay.Last,overlay.Width)').replace('ms := p.Milliseconds()','').replace('Width: r.W,','Width: overlay.Width,')
+s=s.replace('PTS: lastPTS','PTS:video.MotionVideoPTS,Stage:stage,OverlayMS:overlay.Last,MediaWork:video.MotionFrameTime.Swap(0)').replace('overlay.Draw(c, r, cues, ms, nil)','').replace('a.Box.X(ms, r.W)','a.Box.X(overlay.Last,overlay.Width)').replace('ms := p.Milliseconds()','').replace('Width: r.W,','Width: overlay.Width,')
 s=s[:s.index('			rev, now :=')] + '''            if mode=="seek" {
                switch stage{
                case 1:if p>=1800*time.Millisecond{toggle();advance();c.After(40*time.Millisecond)}
@@ -68,9 +68,9 @@ s=s[:s.index('			rev, now :=')] + '''            if mode=="seek" {
 			if len(records)>1800{stop()}
 ''' + s[s.index('		})})'):]
 s=s.replace('video.SetMeasure58Trace(nil)','').replace('time.AfterFunc(8*time.Second','time.AfterFunc(10*time.Second')
-s=s.replace("p := stream.Position()", "p := stream.Position(); if p>=500*time.Millisecond && os.Getenv(\"DXGI_OBSERVE\")==\"1\" {ui.StartReport(epoch)}").replace("quit = true","quit = true;ui.StopReport()").replace(".Encode(records)",'.Encode(map[string]any{"frames":records,"stats":ui.ReadReport()})')
+s=s.replace("p := stream.Position()", "p := stream.Position(); if p>=500*time.Millisecond && os.Getenv(\"DXGI_OBSERVE\")==\"1\" {ui.StartReport(epoch)}").replace("quit = true","quit = true;ui.StopReport()").replace(".Encode(records)",'.Encode(map[string]any{"frames":records,"stats":ui.ReadReport(),"times":ui.CompletedTimes()})')
 s=s.replace("Stage int","Stage int; Interval uint32; Estimate,Period int64").replace("last.Last, last.Shown","last.Interval,last.Estimate,last.Period=ui.CaptureMode();last.Last, last.Shown")
-s=s.replace("Stage int;", "Stage int; DrawBegin,DrawEnd int64; Software bool;").replace("last.Interval,last.Estimate,last.Period=ui.CaptureMode()","last.Interval,last.Estimate,last.Period=ui.CaptureMode();last.Software=ui.SoftwareRenderer(); last.DrawBegin,last.DrawEnd=ui.Timing(epoch)")
+s=s.replace("Stage int;", "Stage int; DrawBegin,DrawEnd int64; Software bool; MediaWork int64;").replace("last.Interval,last.Estimate,last.Period=ui.CaptureMode()","last.Interval,last.Estimate,last.Period=ui.CaptureMode();last.Software=ui.SoftwareRenderer(); last.DrawBegin,last.DrawEnd=ui.Timing(epoch)")
 dest=work/'player_test.go'
 dest.write_text(s,encoding='utf-8')
 overlay=work/'overlay.json'

@@ -51,7 +51,17 @@ def run(fps,rate,mode,variant,method):
         print("stage",name,json.dumps(stages,separators=(",",":")),flush=True)
         if variant!="seek":
             timed=[z for z in frames if z["Stage"]==1 and 1300e6<=z["Media"]<4500e6]
+            stamps={t[0]:t[1:] for t in data["times"]or[]}
+            matched=[z for z in timed if z["DrawBegin"]in stamps]
             stats=stats_for(timed)
+            costs={"frames":len(matched)}
+            for j,field in enumerate(("main","gpu")):
+                costs[field]=dist([stamps[z["DrawBegin"]][j]/1e6 for z in matched])
+            costs["media"]=dist([z["MediaWork"]/1e6 for z in timed])
+            costs["ui"]=dist([(z["Built"]-z["Start"])/1e6 for z in timed if z["Built"]>=z["Start"]])
+            costs["gap"]=dist([(y["Start"]-x["Submit"])/1e6 for x,y in zip(timed,timed[1:]) if x["Submit"]>=x["Start"]])
+            costs["glyphs"]=dist([z["Glyphs"]for z in timed])
+            print("phase",name,json.dumps(costs,separators=(",",":")),flush=True)
             stats["warp"]=list(set(z["Software"] for z in timed if z["ReturnQPC"]>0))
             changes=[]
             for j in range(1,len(timed)-1):
@@ -74,9 +84,7 @@ def run(fps,rate,mode,variant,method):
         return False
 for cycle in range(3):
     for fps in ((30,60) if cycle!=1 else (60,30)):
-        for mode in ("L","H","R"):
+        for mode in ("L","P","M","H","R"):
             if not run(fps,2,mode,"watch"+str(cycle),"standard"):sys.exit(2)
-            if cycle==0 and mode!="R":
+            if cycle==0 and mode in ("L","H"):
                 if not run(fps,1,mode,"watch"+str(cycle),"standard"):sys.exit(2)
-for fps in (30,"30a"):
-    if not run(fps,2,"L","seek","standard"):sys.exit(2)

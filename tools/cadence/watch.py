@@ -40,6 +40,19 @@ var PEst,PPeriod int64
 var MotionCalling func()
 var MotionPresent func(time.Time,uint32,uint32,uint32,uint32,int64,uint32,uint32)
 ''')
+# Record existing non-disjoint timestamps when the renderer retrieves
+# them. Keep the original asynchronous reads and use their frame origins.
+lag="mygo/internal/gpu/d3d11/latency.go"
+src=(base/lag).read_text(encoding="utf-8")
+assert src.count("q.main = c.took()")==1
+src=src.replace("type frameQuery struct {", "type frameQuery struct {\norigin int64")
+src=src.replace("q.main = c.took()", "q.main = c.took();q.origin=DrawBegin.Sub(MotionEpoch).Nanoseconds()")
+add="c.add(q.main + time.Duration(float64(t1-t0)/float64(clock.Frequency)*float64(time.Second)))"
+assert src.count(add)==1
+src=src.replace(add,add+"""
+        MotionTimes=append(MotionTimes,[3]int64{q.origin, q.main.Nanoseconds(), int64(float64(t1-t0)/float64(clock.Frequency)*float64(time.Second))})
+""")
+put(lag,src+"\nvar MotionTimes [][3]int64\n")
 host="mygo/ui/window.go"
 src=(base/host).read_text(encoding="utf-8")
 tag='h.last, h.path = s, ""'
@@ -59,6 +72,7 @@ import (
   "time"
   "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
 )
+func CompletedTimes()[][3]int64{return d3d11.MotionTimes}
 func SoftwareRenderer()bool{return d3d11.MotionWarp}
 func Timing(t time.Time)(int64,int64){return d3d11.DrawBegin.Sub(t).Nanoseconds(),d3d11.DrawEnd.Sub(t).Nanoseconds()}
 func StartReport(t time.Time){if d3d11.MotionEpoch.IsZero(){d3d11.MotionEpoch=t}}
@@ -86,12 +100,14 @@ src=(base/video).read_text(encoding="utf-8")
 token="func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {"
 assert src.count(token)==1
 put(video,src.replace(token,token+"""
+ defer func(start time.Time){MotionFrameTime.Add(time.Since(start).Nanoseconds())}(time.Now())
  MotionRate=callGetDouble(e.engine,23)
  MotionDefaultRate=callGetDouble(e.engine,21)
  MotionPaused=call(e.engine,engineIsPaused)!=0
  MotionReady=call(e.engine,engineGetReadyState)
  MotionSeeking=call(e.engine,engineIsSeeking)!=0
  """)+"""
+var MotionFrameTime atomic.Int64
 var MotionRate,MotionDefaultRate float64
 var MotionPaused,MotionSeeking bool
 var MotionReady uintptr

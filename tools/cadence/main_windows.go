@@ -24,6 +24,10 @@ func rows(mode string) []danmaku.Cue {
 	list := []row{{"ABC", 1000, []string{"#39c17f"}}, {"ABC", 5000, []string{"#39c17f"}}}
 	step, burst := 200, 0
 	switch mode {
+	case "M":
+		step, burst = 25, 50
+	case "P":
+		step, burst = 50, 0
 	case "H":
 		step, burst = 10, 250
 	case "X":

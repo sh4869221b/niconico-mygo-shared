@@ -40,7 +40,7 @@ jobs:
             $local = Join-Path $env:RUNNER_TEMP $app
             git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
             if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
-            foreach ($entry in @('v0.2.0','d7ba8ed4bb72bb9dcc3037bd5e95d0242cdf626c')) {
+            foreach ($entry in @('e13fe93ae0563f5ea553c96fa5ae8a32c7d813b4')) {
               if ($entry -eq 'v0.2.0' -and $env:RUNNER_ARCH -ne 'X64') {continue}
               $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
               $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
