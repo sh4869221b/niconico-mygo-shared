@@ -13,7 +13,19 @@ def put(name,text):
 # observed display refresh. Reject incomplete data in the report.
 gpu="mygo/internal/gpu/d3d11/d3d11.go"
 src=(base/gpu).read_text(encoding='utf-8')
-src=src.replace("drawn, err := r.drawFrame(s)","MotionWarp=r.warp; DrawBegin=time.Now(); drawn,err:=r.drawFrame(s); DrawEnd=time.Now()")
+src=src.replace("drawn, err := r.drawFrame(s)","MotionBatches=[3]int{}; MotionWarp=r.warp; DrawBegin=time.Now(); drawn,err:=r.drawFrame(s); DrawEnd=time.Now()")
+tag="wantVS, want, wantBlend := r.pipeline(bt)"
+assert src.count(tag)==1
+src=src.replace(tag,tag+"""
+ if rtv==r.rtv {
+    switch cl:=bt.Classes();cl {
+    case 16:MotionBatches[0]+=int(bt.Count)
+    case 32:MotionBatches[1]+=int(bt.Count)
+    default: if cl&(16|32)!=0 {MotionBatches[2]+=int(bt.Count)}
+    }
+ }
+ """)
+put("mygo/internal/gpu/d3d11/mask_windows.go",pathlib.Path(__file__).with_name("mask.go.in").read_text())
 tag="r.held = r.ctx1 != 0 && uint32(hr) != dxgiStatusOccluded"
 assert src.count(tag)==1
 src=src.replace("hr := presentCall(r.swapChain, sync, flags, params)","""if MotionCalling!=nil{MotionCalling()}
@@ -33,6 +45,7 @@ put(gpu,src.replace(tag,tag+'''
    observeSwap(r.swapChain)
  }
 ''')+'''
+var MotionBatches [3]int
 var MotionWarp bool
 var DrawBegin,DrawEnd time.Time
 var PSync uint32
@@ -72,6 +85,7 @@ import (
   "time"
   "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/gpu/d3d11"
 )
+func Batches()[3]int{return d3d11.MotionBatches}
 func CompletedTimes()[][3]int64{return d3d11.MotionTimes}
 func SoftwareRenderer()bool{return d3d11.MotionWarp}
 func Timing(t time.Time)(int64,int64){return d3d11.DrawBegin.Sub(t).Nanoseconds(),d3d11.DrawEnd.Sub(t).Nanoseconds()}

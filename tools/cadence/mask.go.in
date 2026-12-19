@@ -1,0 +1,41 @@
+package d3d11
+
+import (
+	"os"
+	"strings"
+)
+
+// Throwaway timing probe only. Compile both reference and experimental
+// classes through the same compiler. No installed shader is modified.
+func init() {
+	method := os.Getenv("SPEED_METHOD")
+	if method != "standard" && method != "transparent" && method != "endpoints" {
+		return
+	}
+	compileShaders = true
+	if method != "standard" {
+		mask := "maskTex.SampleLevel(samp, i.pt.zw, 0).r"
+		color := "colorTex.SampleLevel(samp, i.pt.zw, 0).rgb"
+		old1 := "res = c * textCoverage(" + mask + ", unpremul(c), i.inner.x, i.inner.y, i.radii);"
+		old2 := "float3 a = subpixelCoverage(" + color + ", straight, i.inner.x, i.inner.y, i.radii);"
+		if strings.Count(classSource, old1) != 1 || strings.Count(classSource, old2) != 1 {
+			panic("glyph shader source mismatch")
+		}
+		solid1, solid2 := "", ""
+		if method == "endpoints" {
+			solid1 = " [branch] if (coverage >= 1.0) { res = c; } else "
+			solid2 = " all(coverage3 >= 1.0) ? float3(1.0,1.0,1.0) : "
+		}
+		next1 := "float coverage = " + mask + "; if (coverage == 0.0) discard;" + solid1 + strings.Replace(old1, mask, "coverage", 1)
+		next2 := "float3 coverage3 = " + color + "; if (!any(coverage3)) discard;" + strings.Replace(strings.Replace(old2, color, "coverage3", 1), "float3 a = ", "float3 a = "+solid2, 1)
+		classSource = strings.Replace(strings.Replace(classSource, old1, next1, 1), old2, next2, 1)
+	}
+	for _, s := range classShaders {
+		if s.classes&(16|32) == 0 {
+			continue
+		}
+		if _, _, err := compileClass(s.classes); err != nil {
+			panic(err)
+		}
+	}
+}
