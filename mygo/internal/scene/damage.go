@@ -9,8 +9,9 @@ import (
 // renderer redraws only there: a blinking caret, a ticking clock or a
 // button under the pointer redraws only itself.
 //
-// It compares the operations of two scenes from both ends, so a change in
-// the middle of the display list damages the boxes of the operations that
+// It compares the operations by index when the scenes have the same
+// number of them, and from both ends otherwise. A change in the
+// middle of the display list damages the boxes of the operations that
 // changed, clipped as they draw, where they drew before and where they
 // draw now. Glyphs whose pixels changed in an atlas, and images whose
 // pixels changed, count as changed.
@@ -52,8 +53,8 @@ type Differ struct {
 	mask, color         atlasMark
 	damage              []image.Rectangle
 	clips               []image.Rectangle
-	// pre and suf are how many ops the scenes Diff compared last share at
-	// their starts and ends, n and m how many each has (see Match).
+	// n and m are the operation counts. When they differ, pre and suf
+	// count shared operations at the start and end (see Match).
 	pre, suf, n, m int
 }
 
@@ -108,24 +109,27 @@ func (d *Differ) Diff(s *Scene) ([]image.Rectangle, bool) {
 	}
 	same := func(i, j int) bool { return d.same(i, s, j, maskRects, colorRects) }
 	n, m := len(d.ops), len(s.Ops)
-	pre := 0
-	for pre < n && pre < m && same(pre, pre) {
-		pre++
-	}
-	suf := 0
-	for suf < n-pre && suf < m-pre && same(n-1-suf, m-1-suf) {
-		suf++
-	}
-	d.pre, d.suf, d.n, d.m = pre, suf, n, m
+	d.n = n
 	d.damage = d.damage[:0]
 	if n == m {
-		for k := pre; k < n-suf; k++ {
+		// Match pairs all operations by index. A long run changing
+		// only at its last glyph should be compared just once.
+		for k := range n {
 			if !same(k, k) {
 				d.damage = addRect(d.damage, d.bounds[k])
 				d.damage = addRect(d.damage, d.next[k])
 			}
 		}
 	} else {
+		pre := 0
+		for pre < n && pre < m && same(pre, pre) {
+			pre++
+		}
+		suf := 0
+		for suf < n-pre && suf < m-pre && same(n-1-suf, m-1-suf) {
+			suf++
+		}
+		d.pre, d.suf = pre, suf
 		for i := pre; i < n-suf; i++ {
 			d.damage = addRect(d.damage, d.bounds[i])
 		}
@@ -290,7 +294,8 @@ func (d *Differ) sameGlyphs(ga []Glyph, s *Scene, gb []Glyph, maskRects, colorRe
 	}
 	for k := range gb {
 		g := &gb[k]
-		if x := ga[k]; x != *g {
+		if ga[k] != *g {
+			x := ga[k]
 			wa := x.Wide
 			x.Wide = g.Wide
 			if x != *g || !d.sameWide(wa, s, g.Wide) {
@@ -302,6 +307,9 @@ func (d *Differ) sameGlyphs(ga []Glyph, s *Scene, gb []Glyph, maskRects, colorRe
 		rects := maskRects
 		if g.Colored || g.Subpixel {
 			rects = colorRects
+		}
+		if len(rects) == 0 {
+			continue
 		}
 		at := image.Rect(int(g.U), int(g.V), int(g.U)+int(g.UW), int(g.V)+int(g.VH))
 		for _, c := range rects {

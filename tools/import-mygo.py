@@ -16,7 +16,7 @@ PATCHES = ("windows-rate.patch", "windows-buffering.patch",
            "label-scratch.patch", "long-label.patch", "repeated-label.patch",
            "instance-capacity.patch", "atlas-growth.patch", "scrolling-label.patch",
            "label-key.patch", "label-retry.patch", "d3d11-atlas.patch",
-           "subpixel-damage.patch", "glyph-damage.patch")
+           "subpixel-damage.patch", "glyph-damage.patch", "stable-glyphs.patch")
 PATCH_FILES = ("ui/video/mf_windows.go", "ui/video/mf_rate_windows_test.go",
                "internal/text/label.go", "internal/text/label_test.go",
                "ui/runtime.go", "ui/text_label.go", "ui/text_label_test.go",
