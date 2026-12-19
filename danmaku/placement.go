@@ -13,6 +13,7 @@ type plannedComment struct {
 
 type placement struct {
 	burst            bool
+	noFit            [2]float32 // smallest height that did not fit from each edge
 	occupied         coverage
 	boxes            []plannedComment
 	fixedOrder       []int // at most MeasuresPerFrame+1 upcoming fixed rows
@@ -140,6 +141,7 @@ func (p *placement) restart(cues []Cue, ms int64, resized bool) int {
 		p.boxes = slices.Grow(p.boxes[:0], len(cues))[:len(cues)]
 		clear(p.boxes)
 		p.occupied = p.occupied[:0]
+		p.noFit = [2]float32{}
 		p.moving = [2]scrollIndex{}
 		p.fixed, p.scrolling = nil, nil
 		p.fixedOrder = p.fixedOrder[:0]
@@ -251,9 +253,9 @@ func (p *placement) place(cues []Cue, i, end int, m Metrics, width, height float
 				e.Y, e.delta, e.extra = height-e.Y, -e.delta, -e.extra
 			}
 			slices.Reverse(p.edges)
-			c.Y = height - c.Height - p.chooseY(c.Height, height)
+			c.Y = height - c.Height - p.chooseY(c.Height, height, c.position)
 		} else {
-			c.Y = p.chooseY(c.Height, height)
+			c.Y = p.chooseY(c.Height, height, c.position)
 		}
 	}
 	c.band = c.reservation(cues, i, height)
@@ -316,8 +318,19 @@ type overlapEdge struct {
 }
 
 // Keep room for the outline if possible, then retry without margins.
-func (p *placement) chooseY(h, height float32) float32 {
+func (p *placement) chooseY(h, height float32, pos Position) float32 {
 	limit := height - h
+	// Common-center reservations only add coverage until the next
+	// restart. After both gap searches fail, a label at least as tall
+	// can go straight to overflow. Keep the two directions separate
+	// because reflecting float32 coordinates can round the gap.
+	side := 0
+	if pos == Bottom {
+		side = 1
+	}
+	if p.burst && p.noFit[side] > 0 && h >= p.noFit[side] {
+		return p.leastOverlap(h, limit)
+	}
 	for _, gap := range [...]float32{2 * max(1, height/280), 0} {
 		y, depth := float32(0), int32(0)
 		for _, e := range p.edges {
@@ -338,6 +351,9 @@ func (p *placement) chooseY(h, height float32) float32 {
 		if y <= limit {
 			return y
 		}
+	}
+	if p.burst {
+		p.noFit[side] = h
 	}
 	return p.leastOverlap(h, limit)
 }
