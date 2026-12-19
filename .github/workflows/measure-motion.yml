@@ -15,12 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
-        player: [d, n]
-        exclude:
-          - os: windows-11-arm
-            player: n
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -30,47 +26,16 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Measure explicit WARP with identical player builds and a runtime switch
+      - name: Compare budgets for larger text runs on the same explicit WARP renderer
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $harness = Join-Path $PWD 'tools/cadence'
-          foreach ($item in @(
-            @{app='d'; repo='niconico-desktop-mygo'; tag='v0.4.22'; hash='96f6f5d170c824d612f112cbdda5c60d424330bf'},
-            @{app='n'; repo='niconeon'; tag='v0.1.20'; hash='08abcaef522f4e87052013d2c478358c8f21f397'}
-          )) {
-            $app = $item.app
-            if ($app -ne '${{ matrix.player }}') {continue}
-            $local = Join-Path $env:RUNNER_TEMP $app
-            git clone --branch $item.tag --depth 1 "https://github.com/sh4869221b/$($item.repo).git" $local
-            if ($LASTEXITCODE -or (git -C $local rev-parse HEAD) -ne $item.hash) {throw 'Consumer changed'}
-            $players = @()
-            if (!(Select-String -Quiet -SimpleMatch 'github.com/sh4869221b/niconico-mygo-shared v0.2.3' -Path "$local/go.mod")) {throw 'Baseline changed'}
-            foreach ($entry in @('05a0070aa797b78baefb3767327734e4462f9318')) {
-              $dir = Join-Path $env:RUNNER_TEMP "$app-$($entry.Substring(0,6))"
-              $src = Join-Path $env:RUNNER_TEMP "shared-$app-$($entry.Substring(0,6))"
-              git worktree add --detach $src $entry
-              if ($LASTEXITCODE) {throw 'Cannot stage reference'}
-              $expected = '05a0070aa797b78baefb3767327734e4462f9318'
-              if ((git -C $src rev-parse HEAD) -ne $expected) {throw 'Library tag changed'}
-              python "$harness/player.py" $app $local $src $dir
-              if ($LASTEXITCODE) {throw 'Trace setup failed'}
-              python "$harness/warp-player.py" $src $dir
-              if ($LASTEXITCODE) {throw "WARP test overlay failed"}
-              Push-Location $local
-              $modfile = Join-Path $dir player.mod
-              Copy-Item go.mod $modfile
-              Copy-Item go.sum (Join-Path $dir player.sum)
-              go mod edit "-modfile=$modfile" "-replace=github.com/sh4869221b/niconico-mygo-shared=$src"
-              if ($LASTEXITCODE) {throw 'Cannot configure test build'}
-              $flags = @()
-              if ($app -eq 'n') {$flags += '-tags=mygo_noinspector'}
-              go test -c -mod=readonly "-modfile=$modfile" -buildvcs=false -overlay "$dir/overlay.json" @flags -o "$dir/releasePlayerProbe.exe" .
-              if ($LASTEXITCODE) {throw 'Timing build failed'}
-              if ((git status --porcelain)) {throw 'Unexpected consumer change'}
-              Pop-Location
-              $players += @("$dir/releasePlayerProbe.exe","regular","$dir/releasePlayerProbe.exe","keep")
-            }
-            python "$harness/run-player.py" $app $env:RUNNER_ARCH @players
-            if ($LASTEXITCODE) {throw 'Playback probe failed'}
-          }
+          $tmp = Join-Path $env:RUNNER_TEMP "renderer-test"
+          $sha = '05a0070aa797b78baefb3767327734e4462f9318'
+          git worktree add --quiet --detach "$tmp" $sha
+          if ($LASTEXITCODE -or (git -C $tmp rev-parse HEAD) -ne $sha) {throw 'Shared commit unavailable'}
+          python tools/cadence/warp-budget.py "$tmp"
+          if ($LASTEXITCODE) {throw 'Setup failed'}
+          Set-Location $tmp
+          go run -buildvcs=false -tags=mygo_noinspector -mod=readonly ./mygo/measureframes
+          if ($LASTEXITCODE) {throw 'Measurements failed'}
