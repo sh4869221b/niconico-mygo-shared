@@ -37,24 +37,26 @@ jobs:
           $body=$body.Substring(0,$body.IndexOf("ok=True`nfor i,"))
           $body=$body.Replace('int(path[5:7])>=5','int(path[5:7])>=(5 if rate==1 else 7)').Replace('7400e6','(7400e6 if rate==1 else 9200e6)').Replace('7.4 if rate==1 else 5.3','8.5 if rate==1 else 5.6')
           $body=$body.Replace('maxFreeze=max(', 'maxGap=max((b["Built"]-a["Built"] for a,b in adjacent(rows)),default=0)/1e6,maxFreeze=max(')
-          $body=$body.Replace('resumed=len(done)', 'states=[(int(z["Media"]/1e6),z["AtReady"]) for x,z in adjacent(rows) if x["AtReady"]!=z["AtReady"]][-14:],tailState=[z["AtReady"] for z in done[:4]],tailTransfers=done[-1]["Transfers"]-done[0]["Transfers"] if done else 0,tailPTS=[done[0]["PTS"],done[-1]["PTS"]] if done else [],events=[(int(z["Media"]/1e6),z["Event"],z["Transfers"]) for x,z in adjacent(rows) if x["Event"]!=z["Event"]][-24:],changes=[[int(z["Built"]/1e6),int(z["Media"]/1e6),z["State"]] for x,z in adjacent(rows) if x["State"]!=z["State"] or z["Built"]-x["Built"]>200e6][:20],resumed=len(done)').Replace('["State"]','["Buffer"]')
+          $body=$body.Replace('resumed=len(done)', 'tailTransfers=done[-1]["Transfers"]-done[0]["Transfers"] if done else 0,tailPTS=[done[0]["PTS"],done[-1]["PTS"]] if done else [],events=[(int(z["Media"]/1e6),z["Event"],z["Transfers"]) for x,z in adjacent(rows) if x["Event"]!=z["Event"]][-24:],changes=[[int(z["Built"]/1e6),int(z["Media"]/1e6),z["State"]] for x,z in adjacent(rows) if x["State"]!=z["State"] or z["Built"]-x["Built"]>200e6][:20],resumed=len(done)').Replace('["State"]','["Buffer"]')
+          $body=$body.Replace('return delayed.is_set() and bool(waiting)','return delayed.is_set() and not any(b["Layer"]-a["Layer"] for a,b in adjacent(rows) if a["Buffer"] and b["Buffer"]) and bool(waiting)')
           $body+=@'
           success=True
-          for rate in (2,):
+          for rate in (1,2):
               for exe in [before,after]:
-                  success=stream(exe,rate) and success
-          if not success:sys.exit("No confirmed buffer interval")
+                  result=stream(exe,rate)
+                  if exe==after:success=result and success
+          if not success:sys.exit("Candidate did not enter and leave the buffer interval")
           '@
           [IO.File]::WriteAllText($matrix,$body)
           [IO.File]::WriteAllText($probe,[IO.File]::ReadAllText($probe).Replace('8600*time.Millisecond','11500*time.Millisecond'))
           $script=[IO.File]::ReadAllText($probe)
           $script=$script.Replace('("hr := call(e.engine, engineTransferVideoFrame",',@'
               ("e.mu.Lock()\n\tswitch event {","e.mu.Lock()\n\tif event==eventWaiting || event==eventCanPlayThrough || event==eventCanPlay || event==eventPlaying || event==eventSeeked{atomic.StoreUint32(&MotionEvent,event)}\n\tswitch event {"),
-
-              ("var MotionVideoPTS int64","var MotionEvent,AtTransferReady uint32; func LatestEvent()uint32{return atomic.LoadUint32(&MotionEvent)}; var MotionVideoPTS int64"),
+              ("var MotionVideoPTS int64","var MotionEvent uint32; func LatestEvent()uint32{return atomic.LoadUint32(&MotionEvent)}; var MotionVideoPTS int64"),
               ("hr := call(e.engine, engineTransferVideoFrame",
           '@)
-          $script=$script.Replace('Pulls,Asks,Attempts,Transfers,Layer,CPU,Memory int64;', 'Event,AtReady uint32; Pulls,Asks,Attempts,Transfers,Layer,CPU,Memory int64;').Replace('last.CPU,last.Memory=','last.Event=video.LatestEvent();last.AtReady=video.AtTransferReady; last.CPU,last.Memory=')
-          $script=$script.Replace('MotionTransfers++; MotionVideoPTS=100*pts','AtTransferReady=uint32(call(e.engine, engineGetReadyState)); MotionTransfers++; MotionVideoPTS=100*pts')
+          $script=$script.Replace('Pulls,Asks,Attempts,Transfers,Layer,CPU,Memory int64;', 'Event uint32; Pulls,Asks,Attempts,Transfers,Layer,CPU,Memory int64;').Replace('last.CPU,last.Memory=','last.Event=video.LatestEvent(); last.CPU,last.Memory=')
           [IO.File]::WriteAllText($probe,$script)
+          $verify = Join-Path $test 'verify-cycle.ps1'
+          [IO.File]::WriteAllText($verify, [IO.File]::ReadAllText($verify).Replace('bb5ac30345a72fbc25dd57929969702a17a2a65a', 'a302db22335428b67e5580cdaedaa9c99ffefbee'))
           ./tools/cadence/verify-cycle.ps1 -Player d -Root "$env:RUNNER_TEMP"
