@@ -38,7 +38,13 @@ jobs:
           Set-Location $dir
           git checkout --detach $ref
           if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $ref) {throw 'Candidate changed'}
-          $lib=(go mod download -json github.com/sh4869221b/niconico-mygo-shared |ConvertFrom-Json).Dir
+          $lib=Join-Path $root 'library'
+          git -C "$env:GITHUB_WORKSPACE" worktree add --detach $lib bb5ac30345a72fbc25dd57929969702a17a2a65a
+          if ($LASTEXITCODE) {throw 'Library revision missing'}
+          Copy-Item go.mod $root/trial.mod
+          Copy-Item go.sum $root/trial.sum
+          go mod edit "-modfile=$root/trial.mod" "-replace=github.com/sh4869221b/niconico-mygo-shared=$lib"
+          if ($LASTEXITCODE) {throw 'Cannot prepare isolated module'}
           $headless=Join-Path $lib 'mygo/ui/headless.go'
           $trace=Join-Path $root 'headless.go'
           $method=@'
@@ -93,5 +99,5 @@ jobs:
           $s=[IO.File]::ReadAllText($source).Replace('pixels := sha256.Sum256(view.Image().Pix)','red:=view.RedTest();before:=slices.Clone(view.Image().Pix); pixels:=sha256.Sum256(before)').Replace('t.Fatalf("%s: time, placement',$check)
           [IO.File]::WriteAllText($diag,$s)
           @{Replace=@{$source=$diag;$headless=$trace}} |ConvertTo-Json |Set-Content $overlay
-          go test -mod=readonly "-overlay=$overlay" -count=8 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
+          go test "-modfile=$root/trial.mod" -mod=readonly "-overlay=$overlay" -count=8 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
           if ($LASTEXITCODE) {throw 'Placement or image differs'}
