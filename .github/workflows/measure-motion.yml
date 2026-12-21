@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        player: [public, candidate]
+        player: [candidate]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:
@@ -38,10 +38,35 @@ jobs:
           Set-Location $dir
           git checkout --detach $ref
           if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $ref) {throw 'Candidate changed'}
+          $lib=(go mod download -json github.com/sh4869221b/niconico-mygo-shared |ConvertFrom-Json).Dir
+          $headless=Join-Path $lib 'mygo/ui/headless.go'
+          $trace=Join-Path $root 'headless.go'
+          $method=@'
+          
+          func (t *Tester) RedTest() string {
+           s:=t.h.last
+           out:=""
+           for _,g:=range s.Glyphs {
+            if g.Color.R<180||g.Color.G>100||g.Color.B>100 {continue}
+            a:=s.MaskAtlas
+            if g.Colored||g.Subpixel{a=s.ColorAtlas}
+            var n uint64
+            for y:=int(g.V);y<int(g.V)+int(g.VH);y++{
+              i:=(y*a.W+int(g.U))*a.BPP
+              for _,v:=range a.Pix[i:i+int(g.UW)*a.BPP]{n=n*131+uint64(v)}
+            }
+            out+=fmt.Sprintf(" x=%v y=%v w=%d h=%d sub=%t u=%v v=%v hash=%x",g.X,g.Y,g.UW,g.VH,g.Subpixel,g.U,g.V,n)
+           }
+           return out
+          }
+          func (t *Tester) FullTest() {t.h.img.Invalidate(); t.h.img.Render(t.h.last)}
+          '@
+          [IO.File]::WriteAllText($trace,[IO.File]::ReadAllText($headless)+[Environment]::NewLine+$method)
           $source=Join-Path $dir 'danmaku_placement_test.go'
           $diag=Join-Path $root 'placement_diag.go'
           $overlay=Join-Path $root 'placement_overlay.json'
           $check=@'
+          t.Logf("glyph expected %s actual %s",red,view.RedTest())
           var diff,maxDelta int
           lx,ly,hx,hy:=99999,99999,-1,-1
           nowImage:=view.Image()
@@ -56,6 +81,8 @@ jobs:
           for j,z:=range p.danmaku.Active{t.Logf("label %d box %+v",j,z.Bounds(ui.Rect{W:p.danmaku.Width,H:p.danmaku.Height},p.danmaku.Last))}
           t.Logf("time %v/%d, labels %t, actual %x expected %x",p.stream.Position(),p.danmaku.Last,slices.Equal(want,p.danmaku.Active),sha256.Sum256(view.Image().Pix),pixels)
           for i:=range want{if i>=len(p.danmaku.Active){break};if want[i]!=p.danmaku.Active[i]{t.Logf("%d actual %+v expected %+v",i,p.danmaku.Active[i],want[i])}}
+          view.FullTest()
+          t.Logf("rerender %x",sha256.Sum256(view.Image().Pix))
           view.Frame()
           t.Logf("second %x",sha256.Sum256(view.Image().Pix))
           clear(p.danmaku.Layouts)
@@ -63,8 +90,8 @@ jobs:
           t.Logf("fresh %x",sha256.Sum256(view.Image().Pix))
           t.Fatalf("%s: time, placement
           '@
-          $s=[IO.File]::ReadAllText($source).Replace('pixels := sha256.Sum256(view.Image().Pix)','before:=slices.Clone(view.Image().Pix); pixels:=sha256.Sum256(before)').Replace('t.Fatalf("%s: time, placement',$check)
+          $s=[IO.File]::ReadAllText($source).Replace('pixels := sha256.Sum256(view.Image().Pix)','red:=view.RedTest();before:=slices.Clone(view.Image().Pix); pixels:=sha256.Sum256(before)').Replace('t.Fatalf("%s: time, placement',$check)
           [IO.File]::WriteAllText($diag,$s)
-          @{Replace=@{$source=$diag}} |ConvertTo-Json |Set-Content $overlay
-          go test -mod=readonly "-overlay=$overlay" -count=5 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
+          @{Replace=@{$source=$diag;$headless=$trace}} |ConvertTo-Json |Set-Content $overlay
+          go test -mod=readonly "-overlay=$overlay" -count=8 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
           if ($LASTEXITCODE) {throw 'Placement or image differs'}
