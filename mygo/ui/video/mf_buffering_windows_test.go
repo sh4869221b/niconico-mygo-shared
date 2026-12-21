@@ -85,3 +85,50 @@ func TestMediaFoundationHLSWaitOtherEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaFoundationWaitWithoutResumeEvent(t *testing.T) {
+	e := mfEngine{state: media.Ready}
+	e.event(eventWaiting, 0, 0)
+	id := e.waitID
+	for _, ready := range []uintptr{0, 1, 2, ^uintptr(0)} {
+		if e.readyAfterWait(id, ready) {
+			t.Fatalf("ready state %d does not confirm future frames", ready)
+		}
+	}
+	e.event(eventWaiting, 0, 0)
+	if e.readyAfterWait(id, 4) {
+		t.Fatal("stale readiness accepted after a second wait")
+	}
+	id = e.waitID
+	e.seekSince = time.Now()
+	if e.readyAfterWait(id, 4) {
+		t.Fatal("pending seek accepted")
+	}
+	e.event(eventSeeked, 0, 0)
+	if e.readyAfterWait(id, 4) {
+		t.Fatal("pre-seek readiness accepted")
+	}
+	if !e.readyAfterWait(e.waitID, 3) {
+		t.Fatal("cannot watch a fresh transfer with future data")
+	}
+	e.observeResume(7.1, true)
+	e.observeResume(7.1, true)
+	e.observeResume(7.2, false)
+	if e.state != media.Buffering {
+		t.Fatal("resumed on a stalled clock or without another picture")
+	}
+	e.observeResume(7.3, true)
+	if e.state != media.Ready {
+		t.Fatal("HLS resumed with no PLAYING, CANPLAY or CANPLAYTHROUGH event")
+	}
+	e.event(eventWaiting, 0, 0)
+	if !e.readyAfterWait(e.waitID, 4) {
+		t.Fatal("cannot watch a transfer with enough data")
+	}
+	e.observeResume(8.2, true)
+	e.event(eventWaiting, 0, 0)
+	e.observeResume(8.5, true)
+	if e.state != media.Buffering {
+		t.Fatal("a new wait must cancel the first observation")
+	}
+}
