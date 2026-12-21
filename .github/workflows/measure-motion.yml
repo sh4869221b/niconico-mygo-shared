@@ -1,62 +1,98 @@
-name: Measure shared overlay motion
+name: Published overlay players and Scoop
 on:
   push:
     branches: [verify/overlay-clock]
 permissions:
   contents: read
 env:
-  CGO_ENABLED: "0"
-  GOWORK: "off"
-  PYTHONUTF8: "1"
   GOTOOLCHAIN: local
+  GOWORK: "off"
 jobs:
-  cadence:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-        player: [d]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 18
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Run isolated HLS on startup and again during steady playback
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ScoopInstaller/Scoop
+          ref: e6aa3b366bdee8ed138c1e0f7b85192ebdd35d0f
+          path: scoop_core
+          persist-credentials: false
+      - name: Check the shipped bytes, start Niconeon, install the old versions and update
         shell: pwsh
         run: |
-          $test = Join-Path $PWD 'tools/cadence'
-          $matrix=Join-Path $test 'compare-cycle.py'
-          $probe=Join-Path $test 'cycle.py'
-          $body=[IO.File]::ReadAllText($matrix)
-          $body=$body.Substring(0,$body.IndexOf("ok=True`nfor i,"))
-          $body=$body.Replace('int(path[5:7])>=5','int(path[5:7])>=(5 if rate==1 else 7)').Replace('7400e6','(7400e6 if rate==1 else 9200e6)').Replace('7.4 if rate==1 else 5.3','7.4 if rate==1 else 5.6')
-          $body=$body.Replace('maxFreeze=max(', 'maxGap=max((b["Built"]-a["Built"] for a,b in adjacent(rows)),default=0)/1e6,maxFreeze=max(')
-          $body=$body.Replace('resumed=len(done)', 'tailTransfers=done[-1]["Transfers"]-done[0]["Transfers"] if done else 0,tailPTS=[done[0]["PTS"],done[-1]["PTS"]] if done else [],events=[(int(z["Media"]/1e6),z["Event"],z["Transfers"]) for x,z in adjacent(rows) if x["Event"]!=z["Event"]][-24:],changes=[[int(z["Built"]/1e6),int(z["Media"]/1e6),z["State"]] for x,z in adjacent(rows) if x["State"]!=z["State"] or z["Built"]-x["Built"]>200e6][:20],resumed=len(done)').Replace('["State"]','["Buffer"]')
-          $body=$body.Replace('return delayed.is_set() and bool(waiting)','return delayed.is_set() and not any(b["Layer"]-a["Layer"] for a,b in adjacent(rows) if a["Buffer"] and b["Buffer"]) and bool(waiting)')
-          $body+=@'
-          success=True
-          for rate in (2,1):
-              for exe in [after,before]:
-                  result=stream(exe,rate)
-                  if exe==after:success=result and success
-          if not success:sys.exit("Candidate did not enter and leave the buffer interval")
-          '@
-          [IO.File]::WriteAllText($matrix,$body)
-          [IO.File]::WriteAllText($probe,[IO.File]::ReadAllText($probe).Replace('8600*time.Millisecond','11500*time.Millisecond'))
-          $script=[IO.File]::ReadAllText($probe)
-          $script=$script.Replace('("hr := call(e.engine, engineTransferVideoFrame",',@'
-              ("e.mu.Lock()\n\tswitch event {","e.mu.Lock()\n\tif event==eventWaiting || event==eventCanPlayThrough || event==eventCanPlay || event==eventPlaying || event==eventSeeked{atomic.StoreUint32(&MotionEvent,event)}\n\tswitch event {"),
-              ("var MotionVideoPTS int64","var MotionEvent uint32; func LatestEvent()uint32{return atomic.LoadUint32(&MotionEvent)}; var MotionVideoPTS int64"),
-              ("hr := call(e.engine, engineTransferVideoFrame",
-          '@)
-          $script=$script.Replace('Pulls,Asks,Attempts,Transfers,Layer,CPU,Memory int64;', 'Event uint32; Pulls,Asks,Attempts,Transfers,Layer,CPU,Memory int64;').Replace('last.CPU,last.Memory=','last.Event=video.LatestEvent(); last.CPU,last.Memory=')
-          [IO.File]::WriteAllText($probe,$script)
-          $verify = Join-Path $test 'verify-cycle.ps1'
-          [IO.File]::WriteAllText($verify, [IO.File]::ReadAllText($verify).Replace('bb5ac30345a72fbc25dd57929969702a17a2a65a', 'a302db22335428b67e5580cdaedaa9c99ffefbee'))
-          ./tools/cadence/verify-cycle.ps1 -Player d -Root "$env:RUNNER_TEMP"
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Only use disposable GitHub runners'}
+          $work = Join-Path $env:RUNNER_TEMP 'published'
+          $env:SCOOP = "$work/scoop"
+          $env:XDG_CONFIG_HOME = "$work/config"
+          $env:SCOOP_CACHE = "$work/cache"
+          $env:SCOOP_GLOBAL = "$work/global"
+          $dir = "$env:SCOOP/buckets/overlay/bucket"
+          $cfg = "$env:XDG_CONFIG_HOME/scoop"
+          $core = "$env:SCOOP/apps/scoop/current"
+          New-Item -ItemType Directory -Path $dir,$cfg,$core,"$env:SCOOP/shims" -Force | Out-Null
+          Copy-Item "$PWD/scoop_core/*" -Destination $core -Recurse
+          $scoop = "$core/bin/scoop.ps1"
+          @{ 'aria2-enabled'=$false; use_external_7zip=$false; use_isolated_path=$true; last_update=[DateTime]::Now.ToString("o") } | ConvertTo-Json | Set-Content "$cfg/config.json"
+          foreach ($name in @('niconeon')) {
+            $isN = $name -eq 'niconeon'
+            $version = if ($isN) {'0.1.23'} else {'0.4.24'}
+            $old = if ($isN) {'0.1.22'} else {'0.4.23'}
+            $program = if ($isN) {'NiconeonMyGo.exe'} else {'NiconicoDesktopMyGo.exe'}
+            $origin = "https://github.com/sh4869221b/$name/releases/download/v$version"
+            $hashes = (Invoke-WebRequest "$origin/SHA256SUMS.txt").Content
+            if ($hashes -is [byte[]]) { $hashes=[Text.Encoding]::UTF8.GetString($hashes) }
+            $bucket = 'https://raw.githubusercontent.com/sh4869221b/scoop-bucket'
+            $path = "$dir/$name.json"
+            Invoke-WebRequest "$bucket/945145a4b1e7f06a9b99813a296278cfa690598e/bucket/$name.json" -OutFile $path
+            if ((Get-Content $path -Raw|ConvertFrom-Json).version -cne $old) {throw 'Old version mismatch'}
+            pwsh -NoProfile -File $scoop install "overlay/$name" --arch 64bit --no-update-scoop --independent
+            if ($LASTEXITCODE -or !(Test-Path "$env:SCOOP/apps/$name/$old/$program")) {throw 'Install failed'}
+            # Exercise a local copy of the pending manifest without writing to the bucket.
+            $newhash = if ($isN) {'fa4369bce7ebbb889d4783ecc347956beb61802005ca3a2eb6762c24c8b3387a'} else {''}
+            $oldManifest=Get-Content $path -Raw
+            $oldManifest.Replace($old,$version).Replace(($oldManifest | ConvertFrom-Json).architecture.'64bit'.hash,$newhash) | Set-Content $path
+            $manifest = Get-Content $path -Raw | ConvertFrom-Json
+            $spec = $manifest.architecture.'64bit'
+            $zip = $spec.url.Split('/')[-1]
+            if ($manifest.version -cne $version -or $spec.url -cne "$origin/$zip" -or $spec.hash -notmatch '^[0-9a-f]{64}$' -or !(($hashes -split '\r?\n') -ccontains "$($spec.hash)  $zip")) {throw "Manifest mismatch for $name"}
+            Invoke-WebRequest "$origin/$zip" -OutFile "$work/$zip"
+            if ((Get-FileHash "$work/$zip").Hash -ne $spec.hash) {throw 'Published SHA mismatch'}
+            Expand-Archive "$work/$zip" "$work/$name"
+            $exe = "$work/$name/$program"
+            $info = go version -m -json $exe | ConvertFrom-Json
+            $shared = @($info.Deps | Where-Object { $_.Path -ceq 'github.com/sh4869221b/niconico-mygo-shared' })
+            if ($LASTEXITCODE -or $shared.Count -ne 1 -or $shared[0].Version -cne 'v0.3.0' -or $shared[0].Sum -cne 'h1:Fz3GKxJxGpVm6i8av4os4mmEcrTBfqtcvXTH+pRwLbE=' -or $shared[0].Replace) {throw "Shared mismatch for $name"}
+            if ($isN) {
+              if ((Get-Content "$work/$name/SOURCE.txt" -Raw).Trim() -cne 'f015751605f54aa5c552ea6d164fa764d0f217d4') {throw 'Niconeon source mismatch'}
+            } elseif (($info.Settings | Where-Object Key -eq 'vcs.revision').Value -cne '0b9ed360578bf18bfbd316e36f7254becee7655a') {throw 'Desktop source mismatch'}
+            $oldAppData,$oldLocalAppData = $env:APPDATA,$env:LOCALAPPDATA
+            $app = $null
+            try {
+              $env:LOCALAPPDATA = $env:APPDATA = (New-Item -ItemType Directory -Path "$work/$name-profile").FullName
+              $app = Start-Process -FilePath $exe -WorkingDirectory "$work/$name" -PassThru
+              for ($i=0;$i -lt 200;$i++) {
+                Start-Sleep -Milliseconds 100
+                $app.Refresh()
+                if ($app.HasExited) {throw "$name exited at startup"}
+                if ($app.MainWindowHandle -and $app.MainWindowTitle -and $app.Responding) {break}
+              }
+              if ($i -eq 200) {throw "No responsive $name window"}
+              Write-Host "Started $name $version $($app.MainWindowTitle) with $($shared[0].Version) SHA256 $($spec.hash)"
+            } finally {
+              if ($app -and !$app.HasExited) {
+                $null=$app.CloseMainWindow()
+                if (!$app.WaitForExit(6000)) {$app.Kill()}
+              }
+            }
+            $env:APPDATA,$env:LOCALAPPDATA = $oldAppData,$oldLocalAppData
+            pwsh -NoProfile -File $scoop update $name --independent
+            $installed = "$env:SCOOP/apps/$name/current/$program"
+            if ($LASTEXITCODE -or (Get-FileHash $installed).Hash -ne (Get-FileHash $exe).Hash) {throw 'Update did not install the verified EXE'}
+            Write-Host "Scoop $name $old to $version OK"
+          }
