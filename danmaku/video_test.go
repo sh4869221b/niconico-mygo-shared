@@ -182,16 +182,23 @@ func TestVideoLimitUnderFasterBuilds(t *testing.T) {
 	}
 }
 
-type stillMovie struct{ calls atomic.Int64 }
+type stillMovie struct {
+	calls atomic.Int64
+	ahead chan struct{}
+}
 
 func (s *stillMovie) Next() (ui.VideoFrame, error) {
-	s.calls.Add(1)
+	// NewVideoPlayer consumes one picture, fills videoAhead (two)
+	// and decodes one more before blocking on the full queue.
+	if s.calls.Add(1) == 4 {
+		close(s.ahead)
+	}
 	return ui.VideoFrame{Image: image.NewRGBA(image.Rect(0, 0, 2, 2)), Duration: 30 * time.Second}, nil
 }
 func (*stillMovie) Rewind() error { return nil }
 
 func TestPaintOnlyDoesNotPullVideo(t *testing.T) {
-	dec := &stillMovie{}
+	dec := &stillMovie{ahead: make(chan struct{})}
 	v, err := ui.NewVideoPlayer(dec)
 	if err != nil {
 		t.Fatal(err)
@@ -206,6 +213,11 @@ func TestPaintOnlyDoesNotPullVideo(t *testing.T) {
 		d.DrawVideo(c, ui.Rect{W: 320, H: 180}, cues, v, 0, nil)
 	}, 320, 180)
 	w.Advance(100 * time.Millisecond)
+	select {
+	case <-dec.ahead:
+	case <-time.After(5 * time.Second):
+		t.Fatal("decoder did not prefetch")
+	}
 	start, n, reads := d.Last, builds, dec.calls.Load()
 	w.Advance(500 * time.Millisecond)
 	if d.Last <= start || n != builds || dec.calls.Load() != reads {
