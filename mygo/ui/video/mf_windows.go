@@ -287,6 +287,7 @@ type mfEngine struct {
 	closed          bool
 	// After a wait, some HLS streams only report can-play-through.
 	// Compare a later picture's clock with the first sample after it.
+	waitID      uint64 // discard state reads racing another wait or seek
 	checkResume bool
 	resumeTime  float64 // seconds, negative before the first sample
 }
@@ -450,6 +451,7 @@ func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {
 			e.state = media.Ended
 		}
 	case eventWaiting:
+		e.waitID++
 		e.checkResume = false
 		if e.state == media.Ready {
 			e.state = media.Buffering
@@ -461,6 +463,7 @@ func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {
 		}
 	case eventSeeked:
 		e.seekEvents++
+		e.waitID++
 		e.resumeTime = -1 // a seek is not evidence of playback
 		// Startup manages its own seek and can present before its notification
 		// arrives. Only an ordinary Seek can arm the paused-seek frame step.
@@ -528,7 +531,8 @@ func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {
 	decision := stepNotLanded
 	e.mu.Lock()
 	landed, to, stepped := e.landed, e.seekTo, e.stepped
-	watching := e.resumePendingLocked()
+	waitID, waiting := e.waitID, e.waitingLocked()
+	watching := waiting && e.checkResume
 	firstSample := watching && e.resumeTime < 0
 	e.mu.Unlock()
 	switch {
@@ -586,6 +590,12 @@ func (e *mfEngine) Frame(now time.Time) (media.Picture, bool, bool) {
 	// A queued picture can arrive while the clock is still stalled.
 	// Take a baseline even without a picture, then check only successful
 	// transfers. Keep the native call outside the event lock.
+	// Media Foundation sometimes restarts near the end of an HLS stream
+	// without any play event. Only probe readiness on an existing transfer
+	// while waiting. Require another picture with a later clock to resume.
+	if changed && waiting && !watching {
+		firstSample = e.readyAfterWait(waitID, call(e.engine, engineGetReadyState))
+	}
 	if firstSample || watching && changed {
 		e.observeResume(callGetDouble(e.engine, engineGetCurrentTime), changed)
 	}
@@ -612,14 +622,28 @@ func (e *mfEngine) captureFrame() bool {
 	return true
 }
 
-func (e *mfEngine) resumePendingLocked() bool {
-	return e.checkResume && e.state == media.Buffering && e.seekSince.IsZero() && !e.closed
+func (e *mfEngine) readyAfterWait(id uint64, ready uintptr) bool {
+	const haveFutureData, haveEnoughData = 3, 4
+	if ready != haveFutureData && ready != haveEnoughData {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.waitID != id || !e.waitingLocked() || e.checkResume {
+		return false
+	}
+	e.checkResume, e.resumeTime = true, -1
+	return true
+}
+
+func (e *mfEngine) waitingLocked() bool {
+	return e.state == media.Buffering && e.seekSince.IsZero() && !e.closed
 }
 
 func (e *mfEngine) observeResume(seconds float64, transferred bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.resumePendingLocked() || !(seconds >= 0 && seconds < float64(math.MaxInt64)/float64(time.Second)) {
+	if !e.checkResume || !e.waitingLocked() || !(seconds >= 0 && seconds < float64(math.MaxInt64)/float64(time.Second)) {
 		return
 	}
 	if e.resumeTime < 0 || seconds < e.resumeTime {

@@ -25,7 +25,7 @@
 
 共有版の [Windows 用の再生速度パッチ](tools/windows-rate.patch) は `ui/video/mf_windows.go` と `ui/video/mf_rate_windows_test.go` の 2 ファイルに適用します。再生速度の変更後に ARM64 で時刻と映像が停止する問題と、一時停止からの再開時に選択した速度が失われる問題を対象としています。
 
-続いて [バッファリング状態の修正](tools/windows-buffering.patch) を同じ `ui/video/mf_windows.go` に適用します。映像が再び進んでも再バッファ中の表示が残る場合に対応します。共有版の回帰テスト `ui/video/mf_buffering_windows_test.go` を 1 ファイル追加し、合計 775 ファイルです。
+続いて [バッファリング状態の修正](tools/windows-buffering.patch) を同じ `ui/video/mf_windows.go` に適用します。映像が再び進んでも再バッファ中の表示が残る場合に対応します。再開通知が届かない場合は、映像転送時の再生準備状態と後続の転送時の時刻の進行を確認して待機を解除します。共有版の回帰テスト `ui/video/mf_buffering_windows_test.go` を 1 ファイル追加し、合計 775 ファイルです。
 
 [ラベル描画の修正](tools/label-scratch.patch) は `internal/text/label.go` と `internal/text/label_test.go` に適用します。空白など、塗りと縁取りのどちらにも画素がない文字が描画用の作業領域を消費しないようにします。
 
