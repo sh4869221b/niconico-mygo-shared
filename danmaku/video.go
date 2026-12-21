@@ -42,34 +42,42 @@ func (d *Overlay) StopVideo() { d.video = videoFrames{} }
 // of playback rate, including when other controls rebuild the view more often.
 // Use RebuildActive for seeks and InvalidateLayout for a new source as for Draw.
 // Bounded lookahead runs here too. Do not call PrepareFrame separately.
-func (d *Overlay) DrawVideo(ctx *ui.Context, r ui.Rect, cues []Cue, clock VideoClock, maxFPS int, start *StartMetrics) {
+// The return value is the media time sampled for this build (zero without a
+// ready clock). Use it for playback controls to avoid sampling twice. Last
+// remains the displayed position, which can lag this time under a cap.
+func (d *Overlay) DrawVideo(ctx *ui.Context, r ui.Rect, cues []Cue, clock VideoClock, maxFPS int, start *StartMetrics) time.Duration {
 	oldScale := d.Prewarm.Scale
-	if clock == nil || len(cues) == 0 || !clock.Ready() || clock.Preparing() || !d.bind(ctx, r) {
+	if clock == nil || !clock.Ready() || clock.Preparing() {
 		d.StopVideo()
-		return
+		return 0
+	}
+	at := clock.Position()
+	if len(cues) == 0 || !d.bind(ctx, r) {
+		d.StopVideo()
+		return at
 	}
 	v := &d.video
 	if v.limit != maxFPS || v.rect != r || v.clock == nil || d.LayoutDirty || oldScale != d.Prewarm.Scale {
 		v.due = time.Time{}
 	}
 	v.clock, v.cues, v.start, v.rect, v.limit = clock, cues, start, r, maxFPS
-	d.sampleVideo(ctx.Now())
+	d.sampleVideo(ctx.Now(), at.Milliseconds())
 	if d.drawVideo == nil {
 		d.drawVideo = d.paintVideo
 	}
 	// Keep a layer even in an empty gap. A painter timer can then show
 	// the next cue without needing a view build or a new video picture.
 	ui.Box(ctx).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).IgnoreInput(true).AccessHidden(true).Draw(d.drawVideo)
+	return at
 }
 
 // sampleVideo updates Last and the hit list together. Only the sampling
 // deadline uses wall time. Never integrate position from a wall-clock delta.
-func (d *Overlay) sampleVideo(now time.Time) {
+func (d *Overlay) sampleVideo(now time.Time, ms int64) {
 	v := &d.video
 	v.sampledAt = now
 	rate := v.clock.Rate()
 	playing := v.clock.Playing() && !v.clock.Buffering() && rate > 0
-	ms := v.clock.Position().Milliseconds()
 	if playing != v.running || rate != v.rate || ms < d.Last || !playing {
 		v.due = time.Time{}
 	}
@@ -113,7 +121,7 @@ func (d *Overlay) paintVideo(p *ui.Painter, bounds ui.Rect) {
 	}
 	now := p.Now()
 	if now != v.sampledAt {
-		d.sampleVideo(now)
+		d.sampleVideo(now, v.clock.Position().Milliseconds())
 	}
 	if len(d.Active) > 0 {
 		d.paint(p, bounds)
