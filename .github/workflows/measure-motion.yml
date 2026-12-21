@@ -40,6 +40,9 @@ jobs:
           $scoop = "$core/bin/scoop.ps1"
           @{ 'aria2-enabled'=$false; use_external_7zip=$false; use_isolated_path=$true; last_update=[DateTime]::Now.ToString("o") } | ConvertTo-Json | Set-Content "$cfg/config.json"
           Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+          Invoke-WebRequest "https://raw.githubusercontent.com/sh4869221b/niconeon/f015751605f54aa5c552ea6d164fa764d0f217d4/tools/player-window.ps1" -OutFile "$work/player-window.ps1"
+          if ((Get-FileHash "$work/player-window.ps1").Hash -ne 'c8e4820f5fc5b65c6c0820f302e57c29cf9631ce9db31147981405aa8a46bcb6') {throw 'Unexpected window helper'}
+          . "$work/player-window.ps1"
           function Wait-UI([string]$title,[scriptblock]$find) {
             for ($t=0;$t -lt 100;$t++) {
               if ($app.HasExited) {throw "Exited while looking for $title"}
@@ -64,7 +67,14 @@ jobs:
               (Find-UI $main 'メニュー' ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
             }
             (Find-UI $main '設定' ([Windows.Automation.InvokePattern]::Pattern)).Invoke()
-            $title = if ($isN) {'設定 | NiconeonMyGo'} else {'Niconico Desktop MyGo · 設定'}
+            if ($isN) {
+              $hwnd = Wait-UI 'Niconeon settings HWND' {
+                $owned = [TrialPlayerWindow]::Find($app.Id,$app.MainWindowHandle,'設定')
+                if ($owned -ne [IntPtr]::Zero) {return $owned}
+              }
+              return [Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            }
+            $title = 'Niconico Desktop MyGo · 設定'
             $byTitle = [Windows.Automation.AndCondition]::new(
               [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$app.Id),
               [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$title))
@@ -89,10 +99,10 @@ jobs:
             if ((Get-Content $path -Raw|ConvertFrom-Json).version -cne $old) {throw 'Old version mismatch'}
             pwsh -NoProfile -File $scoop install "overlay/$name" --arch 64bit --no-update-scoop --independent
             if ($LASTEXITCODE -or !(Test-Path "$env:SCOOP/apps/$name/$old/$program")) {throw 'Install failed'}
-            # Exercise a local copy of the pending manifest without writing to the bucket.
-            $newhash = if ($isN) {'fa4369bce7ebbb889d4783ecc347956beb61802005ca3a2eb6762c24c8b3387a'} else {'bbe96d399ad8617729499215aeff319bba9b751f627f30ed806f45a38ba996b8'}
-            $oldManifest=Get-Content $path -Raw
-            $oldManifest.Replace($old,$version).Replace(($oldManifest | ConvertFrom-Json).architecture.'64bit'.hash,$newhash) | Set-Content $path
+            pwsh -NoProfile -File "$core/bin/checkver.ps1" -App $name -Dir $dir -Update -ThrowError
+            if ($LASTEXITCODE) {throw "checkver failed for $name"}
+            Write-Host "Scoop checkver generated $name"
+            Get-Content $path
             $manifest = Get-Content $path -Raw | ConvertFrom-Json
             $spec = $manifest.architecture.'64bit'
             $zip = $spec.url.Split('/')[-1]
