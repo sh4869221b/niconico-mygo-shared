@@ -65,6 +65,8 @@ type Overlay struct {
 	Measures      map[MeasureKey]Metrics
 	labels        ui.TextLabels
 	drawLabels    func(*ui.Painter, ui.Rect)
+	video         videoFrames
+	drawVideo     func(*ui.Painter, ui.Rect)
 	held          []ui.LabelLayout // cleared after each rebuild
 	// A DPI transition can precede the resize notification. Preserve the
 	// current positions until geometry changes, then discard the old dimensions.
@@ -92,6 +94,7 @@ func (d *Overlay) Refilter() {
 
 // RebuildActive signals a seek within an unchanged stream.
 func (d *Overlay) RebuildActive() {
+	d.StopVideo()
 	d.Prewarm.Reset()
 	d.reserveScrolling = false
 	d.LayoutDirty = true
@@ -111,14 +114,37 @@ func (d *Overlay) SetFontSize(size int) {
 // Use a stable list from Cues, with any filtering preserving order and row IDs.
 // Pass nil for start when no background measurements are available.
 func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, start *StartMetrics) {
-	if r.W < 10 || r.H < 30 {
+	d.StopVideo()
+	if !d.bind(ctx, r) {
 		return
+	}
+	d.advance(r, comments, ms, start)
+	if len(d.Active) == 0 {
+		return
+	}
+	// Paint the labels as a group. The player handles their input separately
+	// without building one UI node per cue.
+	if d.drawLabels == nil {
+		d.drawLabels = d.paint
+	}
+	ui.Box(ctx).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).IgnoreInput(true).AccessHidden(true).Draw(d.drawLabels)
+}
+
+func (d *Overlay) bind(ctx *ui.Context, r ui.Rect) bool {
+	if r.W < 10 || r.H < 30 {
+		return false
 	}
 	d.labels = ctx.TextLabels()
 	d.Prewarm.drawFrame = ctx.Now()
 	if d.Prewarm.SetScale(ctx.RenderScale()) {
 		d.metricsScaleChanged = true
 	}
+	return true
+}
+
+// advance works in both the build pass and a retained paint callback.
+// All placement, cache and batch decisions share this path.
+func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetrics) {
 	resized := d.Width != r.W || d.Height != r.H
 	if resized {
 		if d.Height != r.H || d.metricsScaleChanged {
@@ -244,15 +270,6 @@ func (d *Overlay) Draw(ctx *ui.Context, r ui.Rect, comments []Cue, ms int64, sta
 	}
 	d.glyphEstimate = max(d.glyphEstimate, previousBurst)
 	clear(held)
-	if len(d.Active) == 0 {
-		return
-	}
-	// Paint the labels as a group. The player handles their input separately
-	// without building one UI node per cue.
-	if d.drawLabels == nil {
-		d.drawLabels = d.paint
-	}
-	ui.Box(ctx).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).IgnoreInput(true).AccessHidden(true).Draw(d.drawLabels)
 }
 
 // Inside the same placement interval a short forward seek can use

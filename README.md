@@ -30,7 +30,7 @@
 
 ## 弾幕を描く
 
-各動画に 1 つの `danmaku.Overlay` を用意し、UI スレッドで使用します。設定値は `SetFontSize` で渡します。`Cues` が返す順序と元の行番号を保ったままアプリで NG を適用し、`Draw(ctx, rect, cues, ms, start)` に表示領域と映像の時刻を渡します。起動時の事前計測がなければ `start` は nil です。
+各動画に 1 つの `danmaku.Overlay` を用意し、UI スレッドで使用します。設定値は `SetFontSize` で渡します。`Cues` が返す順序と元の行番号を保ったままアプリで NG を適用し、再生中は [`DrawVideo(ctx, rect, cues, player, maxFPS, start)`](danmaku/README.md#動画に重ねる場合) に表示領域とプレイヤーを渡します。静止画や時刻指定の描画には `Draw(ctx, rect, cues, ms, start)` を使えます。起動時の事前計測がなければ `start` は nil です。
 
 - シーク時の巻き戻しや時刻の飛びは自動検出します。明示的に再構築する場合は `RebuildActive` を呼びます。
 - 同じ動画の絞り込みを変えたら `Refilter`、取得結果を入れ替えたら `InvalidateLayout` を呼びます。同じ件数でも配置の再計算が必要です。
