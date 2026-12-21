@@ -1,4 +1,4 @@
-name: Check placement diagnostics on Windows
+name: Measure shared overlay motion
 on:
   push:
     branches: [verify/overlay-clock]
@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        player: [candidate, cap30, cap4]
+        player: [d]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:
@@ -27,94 +27,24 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Trace identical media at the public and candidate revisions
+      - name: Run isolated HLS on startup and again during steady playback
         shell: pwsh
         run: |
-          $root = $env:RUNNER_TEMP
-          $dir = Join-Path $root 'app'
-          git clone -q --no-checkout https://github.com/sh4869221b/niconeon.git $dir
-          if ($LASTEXITCODE) {throw 'Failed to stage player'}
-          $ref = if ('${{ matrix.player }}' -eq 'public') {'ffc568c07a713a057daae49c52e141012ec384fa'} else {'e2bd189b1a75311b2d3179ee9449990565f8a324'}
-          Set-Location $dir
-          git checkout --detach $ref
-          if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $ref) {throw 'Candidate changed'}
-          $lib=Join-Path $root 'library'
-          git -C "$env:GITHUB_WORKSPACE" worktree add --detach $lib bb5ac30345a72fbc25dd57929969702a17a2a65a
-          if ($LASTEXITCODE) {throw 'Library revision missing'}
-          Copy-Item go.mod $root/trial.mod
-          Copy-Item go.sum $root/trial.sum
-          go mod edit "-modfile=$root/trial.mod" "-replace=github.com/sh4869221b/niconico-mygo-shared=$lib"
-          if ($LASTEXITCODE) {throw 'Cannot prepare isolated module'}
-          $headless=Join-Path $lib 'mygo/ui/headless.go'
-          $trace=Join-Path $root 'headless.go'
-          $method=@'
-          
-          func (t *Tester) RedTest() string {
-           s:=t.h.last
-           out:=""
-           for _,g:=range s.Glyphs {
-            if g.Color.R<180||g.Color.G>100||g.Color.B>100 {continue}
-            a:=s.MaskAtlas
-            if g.Colored||g.Subpixel{a=s.ColorAtlas}
-            var n uint64
-            for y:=int(g.V);y<int(g.V)+int(g.VH);y++{
-              i:=(y*a.W+int(g.U))*a.BPP
-              for _,v:=range a.Pix[i:i+int(g.UW)*a.BPP]{n=n*131+uint64(v)}
-            }
-            out+=fmt.Sprintf(" x=%v y=%v w=%d h=%d sub=%t u=%v v=%v hash=%x",g.X,g.Y,g.UW,g.VH,g.Subpixel,g.U,g.V,n)
-           }
-           return out
-          }
-          func (t *Tester) FullTest() {t.h.img.Invalidate(); t.h.img.Render(t.h.last)}
+          $test = Join-Path $PWD 'tools/cadence'
+          $matrix=Join-Path $test 'compare-cycle.py'
+          $probe=Join-Path $test 'cycle.py'
+          $body=[IO.File]::ReadAllText($matrix)
+          $body=$body.Substring(0,$body.IndexOf("ok=True`nfor i,"))
+          $body=$body.Replace('int(path[5:7])>=5','int(path[5:7])>=8').Replace('7400e6','10200e6')
+          $body=$body.Replace('maxFreeze=max(', 'maxGap=max((b["Built"]-a["Built"] for a,b in adjacent(rows)),default=0)/1e6,maxFreeze=max(')
+          $body=$body.Replace('resumed=len(done)', 'changes=[[int(z["Built"]/1e6),int(z["Media"]/1e6),z["State"]] for x,z in adjacent(rows) if x["State"]!=z["State"] or z["Built"]-x["Built"]>200e6][:20],resumed=len(done)').Replace('["State"]','["Buffer"]')
+          $body+=@'
+          success=True
+          for rate in (1,2):
+              for exe in [before,after]:
+                  success=stream(exe,rate) and success
+          if not success:sys.exit("No confirmed buffer interval")
           '@
-          [IO.File]::WriteAllText($trace,[IO.File]::ReadAllText($headless)+[Environment]::NewLine+$method)
-          $source=Join-Path $dir 'danmaku_placement_test.go'
-          $diag=Join-Path $root 'placement_diag.go'
-          $overlay=Join-Path $root 'placement_overlay.json'
-          $check=@'
-          t.Logf("glyph expected %s actual %s",red,view.RedTest())
-          var diff,maxDelta int
-          lx,ly,hx,hy:=99999,99999,-1,-1
-          nowImage:=view.Image()
-          for i,c:=range nowImage.Pix{
-           if c!=before[i]{
-              diff++;x:=(i%nowImage.Stride)/4;y:=i/nowImage.Stride
-              lx,ly,hx,hy=min(lx,x),min(ly,y),max(hx,x),max(hy,y)
-              maxDelta=max(maxDelta,int(c)-int(before[i]),int(before[i])-int(c))
-           }
-          }
-          t.Logf("diff channels %d max %d extent %d,%d..%d,%d",diff,maxDelta,lx,ly,hx,hy)
-          for j,z:=range p.danmaku.Active{t.Logf("label %d box %+v",j,z.Bounds(ui.Rect{W:p.danmaku.Width,H:p.danmaku.Height},p.danmaku.Last))}
-          t.Logf("time %v/%d, labels %t, actual %x expected %x",p.stream.Position(),p.danmaku.Last,slices.Equal(want,p.danmaku.Active),sha256.Sum256(view.Image().Pix),pixels)
-          for i:=range want{if i>=len(p.danmaku.Active){break};if want[i]!=p.danmaku.Active[i]{t.Logf("%d actual %+v expected %+v",i,p.danmaku.Active[i],want[i])}}
-          view.FullTest()
-          t.Logf("rerender %x",sha256.Sum256(view.Image().Pix))
-          view.Frame()
-          t.Logf("second %x",sha256.Sum256(view.Image().Pix))
-          clear(p.danmaku.Layouts)
-          view.Frame()
-          t.Logf("fresh %x",sha256.Sum256(view.Image().Pix))
-          t.Fatalf("%s: time, placement
-          '@
-          $s=[IO.File]::ReadAllText($source).Replace('pixels := sha256.Sum256(view.Image().Pix)','red:=view.RedTest();before:=slices.Clone(view.Image().Pix); pixels:=sha256.Sum256(before)').Replace('t.Fatalf("%s: time, placement',$check)
-          $fps = switch ('${{ matrix.player }}') { 'cap30' {30} 'cap4' {4} default {0} }
-          $s=$s.Replace('p.cues = placementCues(burst)',"p.cues = placementCues(burst);p.danmakuFPS=$fps")
-          [IO.File]::WriteAllText($diag,$s)
-          $label=Join-Path $lib 'mygo/internal/text/label_phases.go'
-          $labeltest=Join-Path $root 'label_phases.go'
-          $before='b := s.engine().glyph(key.font, key.id, scale, dx, key.shade, key.subpixel && key.stroke == 0)'
-          $probe=@'
-          if (b.w==12&&b.h==11 || b.w==16&&b.h==15) && b.subpixel {
-              fingerprint:=func(p []byte)uint64{var n uint64;for _,v:=range p{n=n*131+uint64(v)};return n}
-              sum:=fingerprint(b.pix)
-              original:=append([]byte(nil),b.pix...)
-              second:=s.engine().glyph(key.font,key.id,scale,dx,key.shade,true)
-              fmt.Printf("coverage size=%v scale=%v phase=%d x=%v id=%d sum=%x repeat=%x font=%p\n",key.font.Size,scale,key.subX,dx,key.id,sum,fingerprint(second.pix),key.font)
-              b.pix=original
-          }
-          '@
-          $stage=[IO.File]::ReadAllText($label).Replace('package text','package text;import "fmt"').Replace($before,$before+[Environment]::NewLine+$probe)
-          [IO.File]::WriteAllText($labeltest,$stage)
-          @{Replace=@{$source=$diag;$headless=$trace;$label=$labeltest}} |ConvertTo-Json |Set-Content $overlay
-          go test "-modfile=$root/trial.mod" -mod=readonly "-overlay=$overlay" -count=5 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
-          if ($LASTEXITCODE) {throw 'Placement or image differs'}
+          [IO.File]::WriteAllText($matrix,$body)
+          [IO.File]::WriteAllText($probe,[IO.File]::ReadAllText($probe).Replace('8600*time.Millisecond','11500*time.Millisecond'))
+          ./tools/cadence/verify-cycle.ps1 -Player d -Root "$env:RUNNER_TEMP"
