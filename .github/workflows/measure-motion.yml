@@ -50,10 +50,11 @@ jobs:
           $script=[IO.File]::ReadAllText($probe)
           $script=$script.Replace('("hr := call(e.engine, engineTransferVideoFrame",',@'
               ("e.mu.Lock()\n\tswitch event {","e.mu.Lock()\n\tif event==eventWaiting || event==eventCanPlayThrough || event==eventCanPlay || event==eventPlaying || event==eventSeeked{atomic.StoreUint32(&MotionEvent,event)}\n\tswitch event {"),
-              ("MotionTransfers++; MotionVideoPTS=100*pts","MotionReady=uint32(call(e.engine, engineGetReadyState)); MotionTransfers++; MotionVideoPTS=100*pts"),
+
               ("var MotionVideoPTS int64","var MotionEvent,MotionReady uint32; func LatestEvent()uint32{return atomic.LoadUint32(&MotionEvent)}; var MotionVideoPTS int64"),
               ("hr := call(e.engine, engineTransferVideoFrame",
           '@)
           $script=$script.Replace('Pulls,Asks,Attempts,Transfers,Layer,CPU,Memory int64;', 'Event,Ready uint32; Pulls,Asks,Attempts,Transfers,Layer,CPU,Memory int64;').Replace('last.CPU,last.Memory=','last.Event=video.LatestEvent();last.Ready=video.MotionReady; last.CPU,last.Memory=')
+          $script=$script.Replace('MotionTransfers++; MotionVideoPTS=100*pts','MotionReady=uint32(call(e.engine, engineGetReadyState)); MotionTransfers++; MotionVideoPTS=100*pts')
           [IO.File]::WriteAllText($probe,$script)
           ./tools/cadence/verify-cycle.ps1 -Player d -Root "$env:RUNNER_TEMP"
