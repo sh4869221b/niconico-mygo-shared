@@ -82,7 +82,7 @@ def stream(exe,rate):
     with http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler) as h:
         def release():
             if delayed.wait(12):
-                resume.wait(7.4 if rate==1 else 5.3)
+                resume.wait(8.5)
                 resume.set()
         threading.Thread(target=release,daemon=True).start()
         threading.Thread(target=h.serve_forever,daemon=True).start()
@@ -91,7 +91,11 @@ def stream(exe,rate):
     rows=[z for z in data["frames"] if z["Stage"]==1]
     waiting=[z for z in rows if z["Buffer"]]
     done=[z for z in rows if z["Media"]>7400e6]
-    emit(key,dict(gate=delayed.is_set(),buffer=len(waiting),finalMs=rows[-1]["Media"]/1e6,
+    if not rows:
+        emit(key, dict(gate=delayed.is_set(),error="did not reach play stage"))
+        return False
+    emit(key,dict(gate=delayed.is_set(),buffer=len(waiting),firstMS=rows[0]["Built"]/1e6,finalMs=rows[-1]["Media"]/1e6,
+                  maxFreeze=max((g[-1]["Built"]-g[0]["Built"] for _,group in itertools.groupby(rows,lambda z:z["Media"]//10_000_000) if (g:=list(group))),default=0)/1e6,
                   bufferAsks=sum(b["Layer"]-a["Layer"] for a,b in adjacent(rows) if a["Buffer"] and b["Buffer"]),
                   resumed=len(done),late=sum(z["Buffer"] for z in done),
                   syncMs=dist(abs(z["OverlayMS"]-z["Media"]/1e6) for z in done)))
