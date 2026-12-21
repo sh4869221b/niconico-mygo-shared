@@ -35,7 +35,7 @@ jobs:
           $probe=Join-Path $test 'cycle.py'
           $body=[IO.File]::ReadAllText($matrix)
           $body=$body.Substring(0,$body.IndexOf("ok=True`nfor i,"))
-          $body=$body.Replace('int(path[5:7])>=5','int(path[5:7])>=8').Replace('7400e6','10200e6')
+          $body=$body.Replace('int(path[5:7])>=5','int(path[5:7])>=(5 if rate==1 else 7)').Replace('7400e6','(7400e6 if rate==1 else 9200e6)').Replace('7.4 if rate==1 else 5.3','8.5 if rate==1 else 5.6')
           $body=$body.Replace('maxFreeze=max(', 'maxGap=max((b["Built"]-a["Built"] for a,b in adjacent(rows)),default=0)/1e6,maxFreeze=max(')
           $body=$body.Replace('resumed=len(done)', 'changes=[[int(z["Built"]/1e6),int(z["Media"]/1e6),z["State"]] for x,z in adjacent(rows) if x["State"]!=z["State"] or z["Built"]-x["Built"]>200e6][:20],resumed=len(done)').Replace('["State"]','["Buffer"]')
           $body+=@'
