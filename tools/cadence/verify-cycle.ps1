@@ -12,12 +12,12 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $taskRoot = Join-Path $Root ("overlay-" + [guid]::NewGuid())
 New-Item -ItemType Directory $taskRoot | Out-Null
 $specs = @{
- n = @('niconeon','ffc568c07a713a057daae49c52e141012ec384fa','18f90f4aa4d2045f54706f9cdcf075076043115e')
- d = @('niconico-desktop-mygo','1f1b1e4d72c795d4678b0d911ee548e30379ce50','7515d984b24d80a1b643fa64557d24a519432c2b')
+ n = @('niconeon','ffc568c07a713a057daae49c52e141012ec384fa','e2bd189b1a75311b2d3179ee9449990565f8a324')
+ d = @('niconico-desktop-mygo','1f1b1e4d72c795d4678b0d911ee548e30379ce50','bf81672d6aec1fecf57043c5667fb6e767d6a964')
 }
 $item = $specs[$Player]
-$hashes = @('3f6c8ad907fa44a4c30a2ec309d323a321186021','78cffdd86be80a31c4b6f929c42f6ff326bb9c55')
-$versions = @('v0.2.7','v0.2.8-0.20261221082447-78cffdd86be8')
+$hashes = @('3f6c8ad907fa44a4c30a2ec309d323a321186021','bb5ac30345a72fbc25dd57929969702a17a2a65a')
+$versions = @('v0.2.7','v0.2.8-0.20261221083810-bb5ac30345a7')
 $source = Join-Path $taskRoot $item[0]
 git clone --no-checkout "https://github.com/sh4869221b/$($item[0]).git" $source
 if ($LASTEXITCODE) {throw 'Could not stage app'}
