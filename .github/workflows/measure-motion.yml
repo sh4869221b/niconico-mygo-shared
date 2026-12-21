@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        player: [candidate]
+        player: [candidate, cap30, cap4]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:
@@ -97,6 +97,8 @@ jobs:
           t.Fatalf("%s: time, placement
           '@
           $s=[IO.File]::ReadAllText($source).Replace('pixels := sha256.Sum256(view.Image().Pix)','red:=view.RedTest();before:=slices.Clone(view.Image().Pix); pixels:=sha256.Sum256(before)').Replace('t.Fatalf("%s: time, placement',$check)
+          $fps = switch ('${{ matrix.player }}') { 'cap30' {30} 'cap4' {4} default {0} }
+          $s=$s.Replace('p.cues = placementCues(burst)',"p.cues = placementCues(burst);p.danmakuFPS=$fps")
           [IO.File]::WriteAllText($diag,$s)
           $label=Join-Path $lib 'mygo/internal/text/label_phases.go'
           $labeltest=Join-Path $root 'label_phases.go'
@@ -114,5 +116,5 @@ jobs:
           $stage=[IO.File]::ReadAllText($label).Replace('package text','package text;import "fmt"').Replace($before,$before+[Environment]::NewLine+$probe)
           [IO.File]::WriteAllText($labeltest,$stage)
           @{Replace=@{$source=$diag;$headless=$trace;$label=$labeltest}} |ConvertTo-Json |Set-Content $overlay
-          go test "-modfile=$root/trial.mod" -mod=readonly "-overlay=$overlay" -count=4 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
+          go test "-modfile=$root/trial.mod" -mod=readonly "-overlay=$overlay" -count=5 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
           if ($LASTEXITCODE) {throw 'Placement or image differs'}
