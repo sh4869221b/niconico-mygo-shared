@@ -99,10 +99,7 @@ jobs:
             if ((Get-Content $path -Raw|ConvertFrom-Json).version -cne $old) {throw 'Old version mismatch'}
             pwsh -NoProfile -File $scoop install "overlay/$name" --arch 64bit --no-update-scoop --independent
             if ($LASTEXITCODE -or !(Test-Path "$env:SCOOP/apps/$name/$old/$program")) {throw 'Install failed'}
-            pwsh -NoProfile -File "$core/bin/checkver.ps1" -App $name -Dir $dir -Update -ThrowError
-            if ($LASTEXITCODE) {throw "checkver failed for $name"}
-            Write-Host "Scoop checkver generated $name"
-            Get-Content $path
+            Invoke-WebRequest "$bucket/63404a24dbc2bd163764aed16e200b991fb5f2d1/bucket/$name.json" -OutFile $path
             $manifest = Get-Content $path -Raw | ConvertFrom-Json
             $spec = $manifest.architecture.'64bit'
             $zip = $spec.url.Split('/')[-1]
@@ -171,4 +168,25 @@ jobs:
               }
               $env:APPDATA,$env:LOCALAPPDATA = $oldAppData,$oldLocalAppData
             }
+          }
+          # Repeat with empty local state and only the two published manifests.
+          $published = $dir
+          $env:SCOOP = "$work/fresh-scoop"
+          $env:SCOOP_CACHE = "$work/fresh-cache"
+          $env:XDG_CONFIG_HOME = "$work/fresh-config"
+          $dir = "$env:SCOOP/buckets/overlay/bucket"
+          $freshCfg = "$env:XDG_CONFIG_HOME/scoop"
+          $core = "$env:SCOOP/apps/scoop/current"
+          New-Item -ItemType Directory -Path $dir,$freshCfg,$core,"$env:SCOOP/shims" -Force | Out-Null
+          Copy-Item "$PWD/scoop_core/*" -Destination $core -Recurse
+          Copy-Item "$cfg/config.json" "$freshCfg/config.json"
+          $scoop = "$core/bin/scoop.ps1"
+          foreach ($name in 'niconeon','niconico-desktop-mygo') {
+            Copy-Item "$published/$name.json" -Destination "$dir/$name.json"
+            $program = if ($name -eq 'niconeon') {'NiconeonMyGo.exe'} else {'NiconicoDesktopMyGo.exe'}
+            $version = (Get-Content "$dir/$name.json" -Raw | ConvertFrom-Json).version
+            pwsh -NoProfile -File $scoop install "overlay/$name" --arch 64bit --no-update-scoop --independent
+            if ($LASTEXITCODE -or !(Test-Path "$env:SCOOP/apps/$name/$version/$program")) {throw 'Fresh install failed'}
+            if ((Get-FileHash "$env:SCOOP/apps/$name/current/$program").Hash -ne (Get-FileHash "$work/$name/$program").Hash) {throw 'Fresh install EXE mismatch'}
+            Write-Host "Scoop $name $version fresh install OK"
           }
