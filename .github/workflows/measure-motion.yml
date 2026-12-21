@@ -35,14 +35,14 @@ jobs:
           $probe=Join-Path $test 'cycle.py'
           $body=[IO.File]::ReadAllText($matrix)
           $body=$body.Substring(0,$body.IndexOf("ok=True`nfor i,"))
-          $body=$body.Replace('int(path[5:7])>=5','int(path[5:7])>=(5 if rate==1 else 7)').Replace('7400e6','(7400e6 if rate==1 else 9200e6)').Replace('7.4 if rate==1 else 5.3','8.5 if rate==1 else 5.6')
+          $body=$body.Replace('int(path[5:7])>=5','int(path[5:7])>=(5 if rate==1 else 7)').Replace('7400e6','(7400e6 if rate==1 else 9200e6)').Replace('7.4 if rate==1 else 5.3','7.4 if rate==1 else 5.6')
           $body=$body.Replace('maxFreeze=max(', 'maxGap=max((b["Built"]-a["Built"] for a,b in adjacent(rows)),default=0)/1e6,maxFreeze=max(')
           $body=$body.Replace('resumed=len(done)', 'tailTransfers=done[-1]["Transfers"]-done[0]["Transfers"] if done else 0,tailPTS=[done[0]["PTS"],done[-1]["PTS"]] if done else [],events=[(int(z["Media"]/1e6),z["Event"],z["Transfers"]) for x,z in adjacent(rows) if x["Event"]!=z["Event"]][-24:],changes=[[int(z["Built"]/1e6),int(z["Media"]/1e6),z["State"]] for x,z in adjacent(rows) if x["State"]!=z["State"] or z["Built"]-x["Built"]>200e6][:20],resumed=len(done)').Replace('["State"]','["Buffer"]')
           $body=$body.Replace('return delayed.is_set() and bool(waiting)','return delayed.is_set() and not any(b["Layer"]-a["Layer"] for a,b in adjacent(rows) if a["Buffer"] and b["Buffer"]) and bool(waiting)')
           $body+=@'
           success=True
-          for rate in (1,2):
-              for exe in [before,after]:
+          for rate in (2,1):
+              for exe in [after,before]:
                   result=stream(exe,rate)
                   if exe==after:success=result and success
           if not success:sys.exit("Candidate did not enter and leave the buffer interval")
