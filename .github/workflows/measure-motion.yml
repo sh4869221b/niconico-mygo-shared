@@ -1,4 +1,4 @@
-name: Measure shared overlay motion
+name: Check placement diagnostics on Windows
 on:
   push:
     branches: [verify/overlay-clock]
@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        player: [d, n]
+        player: [public, candidate]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:
@@ -27,6 +27,44 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Compare public and candidate player code with synthetic media
+      - name: Trace identical media at the public and candidate revisions
         shell: pwsh
-        run: ./tools/cadence/verify-cycle.ps1 -Player ${{ matrix.player }} -Root "$env:RUNNER_TEMP"
+        run: |
+          $root = $env:RUNNER_TEMP
+          $dir = Join-Path $root 'app'
+          git clone -q --no-checkout https://github.com/sh4869221b/niconeon.git $dir
+          if ($LASTEXITCODE) {throw 'Failed to stage player'}
+          $ref = if ('${{ matrix.player }}' -eq 'public') {'ffc568c07a713a057daae49c52e141012ec384fa'} else {'e2bd189b1a75311b2d3179ee9449990565f8a324'}
+          Set-Location $dir
+          git checkout --detach $ref
+          if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $ref) {throw 'Candidate changed'}
+          $source=Join-Path $dir 'danmaku_placement_test.go'
+          $diag=Join-Path $root 'placement_diag.go'
+          $overlay=Join-Path $root 'placement_overlay.json'
+          $check=@'
+          var diff,maxDelta int
+          lx,ly,hx,hy:=99999,99999,-1,-1
+          nowImage:=view.Image()
+          for i,c:=range nowImage.Pix{
+           if c!=before[i]{
+              diff++;x:=(i%nowImage.Stride)/4;y:=i/nowImage.Stride
+              lx,ly,hx,hy=min(lx,x),min(ly,y),max(hx,x),max(hy,y)
+              maxDelta=max(maxDelta,int(c)-int(before[i]),int(before[i])-int(c))
+           }
+          }
+          t.Logf("diff channels %d max %d extent %d,%d..%d,%d",diff,maxDelta,lx,ly,hx,hy)
+          for j,z:=range p.danmaku.Active{t.Logf("label %d box %+v",j,z.Bounds(ui.Rect{W:p.danmaku.Width,H:p.danmaku.Height},p.danmaku.Last))}
+          t.Logf("time %v/%d, labels %t, actual %x expected %x",p.stream.Position(),p.danmaku.Last,slices.Equal(want,p.danmaku.Active),sha256.Sum256(view.Image().Pix),pixels)
+          for i:=range want{if i>=len(p.danmaku.Active){break};if want[i]!=p.danmaku.Active[i]{t.Logf("%d actual %+v expected %+v",i,p.danmaku.Active[i],want[i])}}
+          view.Frame()
+          t.Logf("second %x",sha256.Sum256(view.Image().Pix))
+          clear(p.danmaku.Layouts)
+          view.Frame()
+          t.Logf("fresh %x",sha256.Sum256(view.Image().Pix))
+          t.Fatalf("%s: time, placement
+          '@
+          $s=[IO.File]::ReadAllText($source).Replace('pixels := sha256.Sum256(view.Image().Pix)','before:=slices.Clone(view.Image().Pix); pixels:=sha256.Sum256(before)').Replace('t.Fatalf("%s: time, placement',$check)
+          [IO.File]::WriteAllText($diag,$s)
+          @{Replace=@{$source=$diag}} |ConvertTo-Json |Set-Content $overlay
+          go test -mod=readonly "-overlay=$overlay" -count=5 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
+          if ($LASTEXITCODE) {throw 'Placement or image differs'}
