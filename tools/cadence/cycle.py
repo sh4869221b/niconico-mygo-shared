@@ -73,4 +73,8 @@ s=s.replace("last.Built = t.Sub(epoch).Nanoseconds()",'''
 s=s.replace('}else if p>=4500*time.Millisecond{stop()}', '''}else if mode=="stream" {if p>=8600*time.Millisecond{stop()}}else if p>=4500*time.Millisecond{stop()}''')
 s=s.replace('time.AfterFunc(10*time.Second','time.AfterFunc(24*time.Second')
 assert 'mode=="stream"' in s and 'last.Transfers' in s
+s=s.replace('stream, e := video.Open(os.Args[1])', '''openClip:=video.Open
+        if mode=="stream" {openClip=video.OpenURL}
+        stream, e := openClip(os.Args[1])''')
+assert "openClip=video.OpenURL" in s
 path.write_text(s,encoding="utf-8")
