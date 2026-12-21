@@ -97,7 +97,8 @@ jobs:
           t.Fatalf("%s: time, placement
           '@
           $s=[IO.File]::ReadAllText($source).Replace('pixels := sha256.Sum256(view.Image().Pix)','red:=view.RedTest();before:=slices.Clone(view.Image().Pix); pixels:=sha256.Sum256(before)').Replace('t.Fatalf("%s: time, placement',$check)
+          $s=$s.Replace('"crypto/sha256"','"crypto/sha256"; "runtime"').Replace('a := newApplication()', 'runtime.LockOSThread();defer runtime.UnlockOSThread();a := newApplication()')
           [IO.File]::WriteAllText($diag,$s)
           @{Replace=@{$source=$diag;$headless=$trace}} |ConvertTo-Json |Set-Content $overlay
-          go test "-modfile=$root/trial.mod" -mod=readonly "-overlay=$overlay" -count=8 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
+          go test "-modfile=$root/trial.mod" -mod=readonly "-overlay=$overlay" -count=12 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
           if ($LASTEXITCODE) {throw 'Placement or image differs'}
