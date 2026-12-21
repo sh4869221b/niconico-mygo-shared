@@ -126,7 +126,7 @@ jobs:
                 Start-Sleep -Milliseconds 100
                 $app.Refresh()
                 if ($app.HasExited) {throw "$name exited at startup"}
-                if ($app.MainWindowHandle -and $app.MainWindowTitle -and $app.Responding) {break}
+                if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -and $app.Responding) {break}
               }
               if ($i -eq 200) {throw "No responsive $name window"}
               Write-Host "Started $name $version $($app.MainWindowTitle) with $($shared[0].Version) SHA256 $($spec.hash)"
@@ -159,7 +159,7 @@ jobs:
             try {
               $env:LOCALAPPDATA = $env:APPDATA = "$work/$name-profile"
               $app = Start-Process -FilePath $installed -WorkingDirectory (Split-Path $installed) -PassThru
-              Wait-UI 'installed app' { $app.Refresh(); if ($app.MainWindowHandle -and $app.Responding) {$true} } | Out-Null
+              Wait-UI 'installed app' { $app.Refresh(); if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -and $app.Responding) {$true} } | Out-Null
               $window = Show-Rate
               Confirm-Rate '30 fps'
               (Find-UI $window '閉じる' ([Windows.Automation.InvokePattern]::Pattern)).Invoke()
