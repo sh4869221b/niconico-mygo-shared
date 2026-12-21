@@ -97,8 +97,22 @@ jobs:
           t.Fatalf("%s: time, placement
           '@
           $s=[IO.File]::ReadAllText($source).Replace('pixels := sha256.Sum256(view.Image().Pix)','red:=view.RedTest();before:=slices.Clone(view.Image().Pix); pixels:=sha256.Sum256(before)').Replace('t.Fatalf("%s: time, placement',$check)
-          $s=$s.Replace('"crypto/sha256"','"crypto/sha256"; "runtime"').Replace('a := newApplication()', 'runtime.LockOSThread();defer runtime.UnlockOSThread();a := newApplication()')
           [IO.File]::WriteAllText($diag,$s)
-          @{Replace=@{$source=$diag;$headless=$trace}} |ConvertTo-Json |Set-Content $overlay
-          go test "-modfile=$root/trial.mod" -mod=readonly "-overlay=$overlay" -count=12 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
+          $label=Join-Path $lib 'mygo/internal/text/label_phases.go'
+          $labeltest=Join-Path $root 'label_phases.go'
+          $before='b := s.engine().glyph(key.font, key.id, scale, dx, key.shade, key.subpixel && key.stroke == 0)'
+          $probe=@'
+          if (b.w==12&&b.h==11 || b.w==16&&b.h==15) && b.subpixel {
+              fingerprint:=func(p []byte)uint64{var n uint64;for _,v:=range p{n=n*131+uint64(v)};return n}
+              sum:=fingerprint(b.pix)
+              original:=append([]byte(nil),b.pix...)
+              second:=s.engine().glyph(key.font,key.id,scale,dx,key.shade,true)
+              fmt.Printf("coverage size=%v scale=%v phase=%d x=%v id=%d sum=%x repeat=%x font=%p\n",key.font.Size,scale,key.subX,dx,key.id,sum,fingerprint(second.pix),key.font)
+              b.pix=original
+          }
+          '@
+          $stage=[IO.File]::ReadAllText($label).Replace('package text','package text;import "fmt"').Replace($before,$before+[Environment]::NewLine+$probe)
+          [IO.File]::WriteAllText($labeltest,$stage)
+          @{Replace=@{$source=$diag;$headless=$trace;$label=$labeltest}} |ConvertTo-Json |Set-Content $overlay
+          go test "-modfile=$root/trial.mod" -mod=readonly "-overlay=$overlay" -count=4 -v -tags 'mygo_noinspector,mygo_danmaku_render' -run '^TestDanmakuPlacementPlaybackAndSeek$/^burst-0$' .
           if ($LASTEXITCODE) {throw 'Placement or image differs'}
