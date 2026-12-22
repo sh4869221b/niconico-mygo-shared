@@ -1,0 +1,263 @@
+diff --git a/mygo/internal/text/burst_windows.go b/mygo/internal/text/burst_windows.go
+new file mode 100644
+--- /dev/null
++++ b/mygo/internal/text/burst_windows.go
+@@ -0,0 +1,123 @@
++//go:build amd64 || arm64
++
++package text
++
++import "strings"
++
++// PrimeLabels fills the ordinary layout cache with natural-width labels.
++// DirectWrite resolves each paragraph separately within one text layout.
++// Restrict this to short Japanese and Latin labels. A miss is harmless:
++// the caller always uses Layout for the actual measurement.
++func (s *System) PrimeLabels(labels []string, style Style) {
++	if len(labels) < 8 || len(labels) > 32 || style.Lang != "ja" || style.LetterSpacing != 0 || style.Features != "" {
++		return
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	s.takeAppFonts()
++	e, ok := s.engine().(*dwrite)
++	if !ok {
++		return
++	}
++	var parts [32]string
++	n := 0
++	p := Params{Style: style, KeepSpaces: true}
++	for _, body := range labels {
++		p.Text = body
++		if s.layouts[p] != nil || !simpleLabel(body) || mayBeNumber([]rune(body), style, nil, false) {
++			continue
++		}
++		duplicate := false
++		for _, v := range parts[:n] {
++			if v == body {
++				duplicate = true
++				break
++			}
++		}
++		if !duplicate {
++			parts[n] = body
++			n++
++		}
++	}
++	if n < 8 {
++		return
++	}
++	// Match LayoutFrom's ownership of style strings.
++	style.Family = strings.Clone(style.Family)
++	style.Lang = strings.Clone(style.Lang)
++	p.Style = style
++	e.resetScratch()
++	m := metricsOf(s.font(style), style)
++	chars := []rune(strings.Join(parts[:n], "\n"))
++	lines := e.shapeText(chars, style, nil, 0, false, false)
++	if len(lines) != n {
++		return
++	}
++	offset := 0
++	for i, body := range parts[:n] {
++		sl := lines[i]
++		end := sl.end
++		if i+1 < n {
++			end--
++		}
++		if sl.start != offset || end <= offset || end > len(chars) || string(chars[offset:end]) != body {
++			return
++		}
++		offset = sl.end
++		// DirectWrite may include a separate zero-width newline run or
++		// append its cluster to the last text run. Keep only the label.
++		for len(sl.runs) > 0 && sl.runs[len(sl.runs)-1].start == end {
++			sl.runs = sl.runs[:len(sl.runs)-1]
++		}
++		if len(sl.runs) > 0 {
++			last := &sl.runs[len(sl.runs)-1]
++			if last.end == end+1 && end < sl.end {
++				last.end = end
++				for len(last.glyphs) > 0 && last.glyphs[len(last.glyphs)-1].Cluster == end {
++					last.glyphs = last.glyphs[:len(last.glyphs)-1]
++				}
++			}
++		}
++		if !singleParagraph(sl, end) {
++			continue
++		}
++		sl.end = end
++		p.Text = strings.Clone(body)
++		c := &cached{layout: Layout{Params: p, Runes: []rune(body)}}
++		l := &c.layout
++		c.line[0] = line(p, chars, sl, -sl.start, false, m, &l.Height, make([]Glyph, 0, glyphCount(sl)), &s.starts, nil)
++		l.Lines = c.line[:]
++		l.Width = c.line[0].Width
++		c.bytes = layoutBytes(c)
++		s.made++
++		s.keepLayout(c)
++	}
++}
++
++func simpleLabel(s string) bool {
++	if len(s) == 0 || len(s) > 64 {
++		return false
++	}
++	for _, r := range s {
++		if !(r >= 32 && r <= 126 || r >= 0x3041 && r <= 0x3096 || r >= 0x30a1 && r <= 0x30fa || r >= 0x4e00 && r <= 0x9fff) {
++			return false
++		}
++	}
++	return true
++}
++
++func singleParagraph(sl shapedLine, end int) bool {
++	pos := sl.start
++	for _, r := range sl.runs {
++		if r.start != pos || r.end > end || len(r.glyphs) == 0 {
++			return false
++		}
++		for _, g := range r.glyphs {
++			if g.Cluster < r.start || g.Cluster >= r.end || g.RTL {
++				return false
++			}
++		}
++		pos = r.end
++	}
++	return pos == end
++}
+diff --git a/mygo/internal/text/burst_windows_test.go b/mygo/internal/text/burst_windows_test.go
+new file mode 100644
+--- /dev/null
++++ b/mygo/internal/text/burst_windows_test.go
+@@ -0,0 +1,90 @@
++//go:build amd64 || arm64
++
++package text
++
++import (
++	"fmt"
++	"reflect"
++	"testing"
++)
++
++func TestPrimeLabelParagraphs(t *testing.T) {
++	for _, size := range []float32{11.75, 26, 39, 78} {
++		s := New()
++		st := Style{Family: "Arial", Size: size, Weight: 700, Lang: "ja", LineHeight: 1.15}
++		var names []string
++		for i := 0; i < 12; i++ {
++			names = append(names, fmt.Sprintf("弾幕 %04d", i))
++		}
++		names = append(names, "Hello", "あいう", "仮名Aの字", "fit ffi", "a b ", " No", "11.55", "xの中A", "XあXあXあXあXあX", "kana漢", "仮名Aの字", "A V", "a\nb", "אבג", "素晴らしい!", "A\tC", "☆", "🙂")
++		s.PrimeLabels(names, st)
++		hits := 0
++		for i, body := range names {
++			p := Params{Text: body, Style: st, KeepSpaces: true}
++			c := s.layouts[p]
++			if c == nil {
++				if i < 12 {
++					t.Errorf("no layout cached for label %d", i)
++				}
++				continue
++			}
++			if !simpleLabel(body) || mayBeNumber([]rune(body), st, nil, false) {
++				t.Errorf("unexpected cached layout for %q", body)
++			}
++			hits++
++			want := s.layout(p)
++			if !reflect.DeepEqual(c.layout, want.layout) {
++				t.Errorf("%q %.2f got %+v, wanted %+v", body, size, c.layout.Lines, want.layout.Lines)
++			}
++		}
++		if hits < 12 {
++			t.Fatalf("unexpectedly few primed layouts: %d", hits)
++		}
++		s.CloseEngine()
++	}
++}
++
++func TestPrimeLabelsWarmAndFallback(t *testing.T) {
++	s := New()
++	defer s.CloseEngine()
++	style := Style{Family: "Arial", Lang: "ja", Size: 24, Weight: 700}
++	bodies := []string{"一", "二", "三", "四", "五", "六", "七", "七", "a\tb", "a\nb", "🙂"}
++	s.PrimeLabels(bodies, style)
++	if len(s.layouts) != 0 {
++		t.Fatal("duplicates and unsupported labels counted towards the minimum")
++	}
++	bodies = append(bodies, "八")
++	s.PrimeLabels(bodies, style)
++	if len(s.layouts) != 8 {
++		t.Fatalf("got %d layouts for eight distinct labels", len(s.layouts))
++	}
++	made := s.made
++	s.PrimeLabels(bodies, style)
++	if s.made != made {
++		t.Fatal("warm batch was shaped again")
++	}
++}
++
++func TestPrimeMixedScriptBatches(t *testing.T) {
++	s := New()
++	defer s.CloseEngine()
++	style := Style{Family: "Arial", Lang: "ja", Size: 31.5, Weight: 700, LineHeight: 1.15}
++	parts := []string{"あ", "木", "ン", "aV", "!? ", "www", " ", "0", "fi", "日A日A日A日", "abc123", "XYZ"}
++	var labels []string
++	for _, left := range parts {
++		for _, right := range parts {
++			labels = append(labels, left+right)
++		}
++	}
++	for len(labels) > 0 {
++		n := min(32, len(labels))
++		s.PrimeLabels(labels[:n], style)
++		for _, body := range labels[:n] {
++			p := Params{Text: body, Style: style, KeepSpaces: true}
++			if c := s.layouts[p]; c != nil && !reflect.DeepEqual(c.layout, s.layout(p).layout) {
++				t.Errorf("layout differs for %q", body)
++			}
++		}
++		labels = labels[n:]
++	}
++}
+diff --git a/mygo/ui/burst_windows.go b/mygo/ui/burst_windows.go
+new file mode 100644
+--- /dev/null
++++ b/mygo/ui/burst_windows.go
+@@ -0,0 +1,10 @@
++//go:build amd64 || arm64
++
++package ui
++
++// PrimeLabels offers a small cold batch to the same cache as Extent.
++func (t TextLabels) PrimeLabels(labels []string, font Font) {
++	if t.system != nil {
++		t.system.PrimeLabels(labels, font.style())
++	}
++}
+diff --git a/mygo/internal/text/dwrite_windows.go b/mygo/internal/text/dwrite_windows.go
+--- a/mygo/internal/text/dwrite_windows.go
++++ b/mygo/internal/text/dwrite_windows.go
+@@ -1222,6 +1222,21 @@
+ 		lines = make([]shapedLine, len(metrics))
+ 		ends = make([]uint32, len(metrics))
+ 		lefts = make([][]float32, len(metrics))
++		// Unwrapped batches have one short paragraph per label. Give
++		// each a disjoint part of the engine's layout scratch. A run
++		// that needs more room grows independently via append below.
++		if width <= 0 && len(metrics) <= 32 {
++			const perLine = 4
++			n := perLine * len(metrics)
++			buf := slices.Grow(e.shapeScratch.runs, n)[:runMark+n]
++			e.shapeScratch.runs = buf
++			xs := make([]float32, n)
++			for i := range lines {
++				lo, hi := i*perLine, (i+1)*perLine
++				lines[i].runs = buf[runMark+lo : runMark+lo : runMark+hi]
++				lefts[i] = xs[lo:lo:hi]
++			}
++		}
+ 	}
+ 	pos := uint32(0)
+ 	for i, m := range metrics {

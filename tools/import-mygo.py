@@ -16,16 +16,21 @@ PATCHES = ("windows-rate.patch", "windows-buffering.patch",
            "label-scratch.patch", "long-label.patch", "repeated-label.patch",
            "instance-capacity.patch", "atlas-growth.patch", "scrolling-label.patch",
            "label-key.patch", "label-retry.patch", "d3d11-atlas.patch",
-           "subpixel-damage.patch", "glyph-damage.patch", "stable-glyphs.patch")
+           "subpixel-damage.patch", "glyph-damage.patch", "stable-glyphs.patch",
+           "label-burst.patch")
 PATCH_FILES = ("ui/video/mf_windows.go", "ui/video/mf_rate_windows_test.go",
                "internal/text/label.go", "internal/text/label_test.go",
                "ui/runtime.go", "ui/text_label.go", "ui/text_label_test.go",
                "internal/gpu/gpu.go", "internal/gpu/glyph_test.go",
                "internal/scene/atlas.go", "internal/scene/atlas_test.go",
                "internal/text/raster.go", "internal/gpu/d3d11/d3d11.go",
-               "internal/scene/damage.go", "internal/scene/transform.go")
-ADDED_TESTS = ("ui/video/mf_buffering_windows_test.go", "internal/gpu/d3d11/atlas_windows_test.go",
-               "internal/raster/damage_test.go", "internal/scene/damage_test.go")
+               "internal/scene/damage.go", "internal/scene/transform.go",
+               "internal/text/dwrite_windows.go")
+ADDED_FILES = ("ui/video/mf_buffering_windows_test.go", "internal/gpu/d3d11/atlas_windows_test.go",
+               "internal/raster/damage_test.go", "internal/scene/damage_test.go",
+               "internal/text/burst_windows.go",
+               "internal/text/burst_windows_test.go",
+               "ui/burst_windows.go")
 
 
 def apply_patches(files):
@@ -42,7 +47,7 @@ def apply_patches(files):
             subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index",
                             "--unidiff-zero", "--whitespace=error", "-p2", str(patch)],
                            cwd=root, check=True)
-        expected = {*PATCH_FILES, *ADDED_TESTS}
+        expected = {*PATCH_FILES, *ADDED_FILES}
         actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
         if actual != expected:
             raise SystemExit(f"unexpected patch outputs: {sorted(actual ^ expected)}")
