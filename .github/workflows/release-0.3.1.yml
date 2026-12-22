@@ -1,0 +1,77 @@
+name: Publish checked v0.3.1 and fetch the public Go module
+on:
+  push:
+    branches: ['release/verify-0.3.1-710a805f']
+permissions: {}
+jobs:
+  publish:
+    if: github.repository_id == '1501301467' && github.ref == 'refs/heads/release/verify-0.3.1-710a805f' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Require unchanged source, successful main CI and an unused release tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: sh4869221b/niconico-mygo-shared
+          source: 710a805f9c624fcfcf2d632a50d56e0208225b55
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          test "$(gh api "$api/branches/main" --jq .commit.sha)" = "$source"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v0.3.0
+          gh api "$api/git/matching-refs/tags/v0.3.1" | jq -e 'length == 0'
+          gh api "$api/releases?per_page=100" --paginate --slurp | jq -e 'all(.[][]; .tag_name != "v0.3.1")'
+          gh api "$api/actions/runs/51004603377" | jq -e --arg sha "$source" '.head_sha == $sha and .head_branch == "main" and .event == "push" and .conclusion == "success" and .path == ".github/workflows/test.yml"'
+          gh api "$api/actions/runs/51004603377/jobs" | jq -e '.jobs | length == 3 and all(.[]; .conclusion == "success")'
+          cat > notes.md <<'NOTES'
+          ## Windows の弾幕初回描画
+
+          - 短いコメントが同時に多数入るとき、DirectWrite の文字計測をまとめます。配置、表示順、表示件数、動画の時刻と描画周期の扱いは維持しています。
+          - Intel N150 の NUCBOX、Windows 11、4,200 件同時、各 7 回。960×540 の Recorder 初回の中央値は 240.84 → 164.03 ms、1920×1080 は 244.69 → 169.97 ms でした。計測用変更を入れない既存ベンチマークでも 222.86 → 154.84 ms でした。
+          - 960 幅の累積割当は 13.52 → 14.74 MB、GC は 3 → 4 回です。両アプリのテストビルドで実機再生も比較しました。通常の 2 倍速での提示間隔や動画ドロップに一貫した改善はなく、全画面の大量表示では GPU 負荷が残ります。
+
+          [変更内容 #43](https://github.com/sh4869221b/niconico-mygo-shared/pull/43) ・ [実機測定と再現手順](https://github.com/sh4869221b/niconico-mygo-shared/tree/e1c21861a5433d4cf4ffc7ddb4a4cf1dea6fd394/tools/cadence/issue40) ・ [CI](https://github.com/sh4869221b/niconico-mygo-shared/actions/runs/51004603377)
+          NOTES
+          test "$(gh api "$api/branches/main" --jq .commit.sha)" = "$source"
+          gh release create v0.3.1 --target "$source" --title v0.3.1 --notes-file notes.md --latest
+          test "$(gh api "$api/git/ref/tags/v0.3.1" --jq .object.sha)" = "$source"
+          gh api "$api/releases/tags/v0.3.1" | jq -e '.draft == false and .prerelease == false'
+  verify:
+    needs: publish
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Verify Go checksums and both consumers
+        env:
+          CGO_ENABLED: '0'
+          GOWORK: 'off'
+          GOTOOLCHAIN: local
+          GOPROXY: direct
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mod=github.com/sh4869221b/niconico-mygo-shared
+          go mod download -json "$mod@v0.3.1" | tee module.json
+          jq -e '.Origin.Hash=="710a805f9c624fcfcf2d632a50d56e0208225b55" and .Version=="v0.3.1"' module.json
+          for name in niconeon niconico-desktop-mygo; do
+            git clone --depth 1 --branch main "https://github.com/sh4869221b/$name.git" "$name"
+            (
+              cd "$name"
+              if [ "$name" = niconeon ]; then test "$(git rev-parse HEAD)" = "f015751605f54aa5c552ea6d164fa764d0f217d4"; else test "$(git rev-parse HEAD)" = "0b9ed360578bf18bfbd316e36f7254becee7655a"; fi
+              go mod edit -require="$mod@v0.3.1"
+              GOPROXY=https://proxy.golang.org,direct go mod tidy
+              git diff -- go.mod go.sum
+              GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org,direct GOOS=windows GOARCH=amd64 go build -tags mygo_noinspector -mod=readonly -o "$RUNNER_TEMP/$name.test.exe" .
+              go version -m "$RUNNER_TEMP/$name.test.exe" | grep 'niconico-mygo-shared'
+            )
+          done
