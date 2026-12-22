@@ -38,6 +38,16 @@ func (s *System) PrimeLabels(labels []string, style Style) {
    if i+1<n{end--}
    if sl.start!=offset || end<=offset || end>len(chars) || string(chars[offset:end])!=body{return}
    offset=sl.end
+   // DirectWrite may include a separate zero-width newline run or
+   // append its cluster to the last text run. Keep only the label.
+   for len(sl.runs)>0 && sl.runs[len(sl.runs)-1].start==end{sl.runs=sl.runs[:len(sl.runs)-1]}
+   if len(sl.runs)>0 {
+    last:=&sl.runs[len(sl.runs)-1]
+    if last.end==end+1 && end<sl.end{
+      last.end=end
+      for len(last.glyphs)>0 && last.glyphs[len(last.glyphs)-1].Cluster==end{last.glyphs=last.glyphs[:len(last.glyphs)-1]}
+    }
+   }
    if !singleParagraph(sl,end){continue}
    sl.end=end
    p.Text=strings.Clone(body)

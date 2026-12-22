@@ -25,7 +25,9 @@ func TestPrimeLabelParagraphs(t *testing.T){
    want:=s.layout(p)
    if !reflect.DeepEqual(c.layout,want.layout){t.Errorf("%q %.2f got %+v, wanted %+v",body,size,c.layout.Lines,want.layout.Lines)}
  }
- if hits<12{t.Fatalf("unexpectedly few primed layouts: %d",hits)}
+ if hits<12{e:=s.engine().(*dwrite)
+ for _,sl:=range e.shapeText([]rune("弾幕 0000\n弾幕 0001"),st,nil,0,false,false){t.Logf("paragraph %+v",sl)}
+ t.Fatalf("unexpectedly few primed layouts: %d",hits)}
  s.CloseEngine()
  }
 }
