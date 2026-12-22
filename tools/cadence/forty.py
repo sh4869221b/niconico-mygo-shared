@@ -36,6 +36,24 @@ func StageAtlas(reset bool)[6]int64{
 """)
 line='MotionAttempts++; hr := call(e.engine, engineTransferVideoFrame, f.tex, 0, uintptr(unsafe.Pointer(&rect)), uintptr(unsafe.Pointer(&border)))'
 patch('mygo/ui/video/mf_windows.go',[(line,'transferBegan:=time.Now();'+line+';TransferTime+=time.Since(transferBegan).Nanoseconds()')],'\nvar TransferTime int64\n')
+# IMFMediaEngineEx::GetStatistics follows SetSourceFromByteStream. Keep
+# unavailable/invalid counters distinct from a measured zero.
+patch('mygo/ui/video/mf_windows.go',[('MotionRate=callGetDouble(e.engine,23)','MotionRate=callGetDouble(e.engine,23); ReportFrames=e.sampleFrames()')],"""
+var ReportFrames [2]int64
+func(e *mfEngine) sampleFrames() [2]int64{
+ out:=[2]int64{-1,-1}
+ if e.ex==0{return out}
+ for k:=range out{
+   var value [3]uint64
+   if failed(call(e.ex,46,uintptr(k),uintptr(unsafe.Pointer(&value)))) {continue}
+   switch uint16(value[0]){
+   case 3,19:out[k]=int64(uint32(value[1]))
+   case 20,21:out[k]=int64(value[1])
+   }
+ }
+ return out
+}
+""")
 (out/'overlay.json').write_text(json.dumps(mapping))
 p=out/'player_test.go'
 s=p.read_text(encoding='utf-8')+'\n'+(here/'forty.go.in').read_text(encoding='utf-8')
@@ -51,9 +69,9 @@ var mem0,mem1 runtime.MemStats
 runtime.ReadMemStats(&mem0)
 messages:=workload(os.Args[3]);''')
 s=s.replace('stream.SetVolume(0)',('pp.visible' if app=='n' else 'n.showComments')+'=os.Args[3]!="off"; stream.SetVolume(0)')
-s=s.replace('Width: 960, Height: 540,','Width: width, Height: width*9/16, Frameless:true,')
-s=s.replace('type point struct {','type point struct {\n Work [4]int64; Atlas [6]int64;Transfer int64; WindowW,WindowH float32')
-s=s.replace('last.ReturnQPC =','last.Work=dm.Stage;last.Atlas=ui.StageAtlas(false);last.Transfer=video.TransferTime;last.ReturnQPC =')
+s=s.replace('Width: 960, Height: 540,','Width:width,Height:width*9/16,UseContentSize:true,FullScreen:width==1920,')
+s=s.replace('type point struct {','type point struct {\n MF [2]int64; Work [4]int64; Atlas [6]int64;Transfer int64; WindowW,WindowH float32')
+s=s.replace('last.ReturnQPC =','last.MF=video.ReportFrames;last.Work=dm.Stage;last.Atlas=ui.StageAtlas(false);last.Transfer=video.TransferTime;last.ReturnQPC =')
 s=s.replace('Width: overlay.Width, Media:', 'WindowW:r.W,WindowH:r.H,Width: overlay.Width, Media:')
 s=s.replace('if mode=="seek" {','''if mode=="series"{
   switch stage{
@@ -65,4 +83,5 @@ s=s.replace('if mode=="seek" {','''if mode=="series"{
   }
 }else if mode=="seek" {''')
 s=s.replace('if err := json.NewEncoder(os.Stdout).Encode(map[string]any{','runtime.ReadMemStats(&mem1); if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"alloc":[]uint64{mem1.TotalAlloc-mem0.TotalAlloc,mem1.Mallocs-mem0.Mallocs,uint64(mem1.NumGC-mem0.NumGC),mem1.PauseTotalNs-mem0.PauseTotalNs},')
+s=s.replace('int64(mem.Working)','int64(mem.Peak)')
 p.write_text(s,encoding='utf-8')

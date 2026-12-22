@@ -41,9 +41,9 @@ func record(width int, kind string) {
  measure:=func(k int)cost{
     dm.Stage=[4]int64{};ui.StageAtlas(true)
     var a,b runtime.MemStats;runtime.ReadMemStats(&a)
-    begin:=time.Now()
+    frequency:=counter(freq);begin:=counter(sysClock)
     f:=rec.Frame(time.Duration(k)*time.Millisecond)
-    ns:=time.Since(begin).Nanoseconds()
+    ns:=(counter(sysClock)-begin)*1000000000/frequency
     runtime.ReadMemStats(&b)
     h:=uint64(14695981039346656037)
     for _,l:=range d.Active{box:=l.Bounds(rect,ms);for _,x:=range [...]float32{float32(l.Row),l.Y,l.Width,l.Height,box.X,box.Y}{ h=(h^uint64(math.Float32bits(x)))*1099511628211 }}
