@@ -1222,6 +1222,21 @@ func (e *dwrite) shapeText(text []rune, style Style, spans []Span, width float32
 		lines = make([]shapedLine, len(metrics))
 		ends = make([]uint32, len(metrics))
 		lefts = make([][]float32, len(metrics))
+		// Unwrapped batches have one short paragraph per label. Give
+		// each a disjoint part of the engine's layout scratch. A run
+		// that needs more room grows independently via append below.
+		if width <= 0 && len(metrics) <= 32 {
+			const perLine = 4
+			n := perLine * len(metrics)
+			buf := slices.Grow(e.shapeScratch.runs, n)[:runMark+n]
+			e.shapeScratch.runs = buf
+			xs := make([]float32, n)
+			for i := range lines {
+				lo, hi := i*perLine, (i+1)*perLine
+				lines[i].runs = buf[runMark+lo : runMark+lo : runMark+hi]
+				lefts[i] = xs[lo:lo:hi]
+			}
+		}
 	}
 	pos := uint32(0)
 	for i, m := range metrics {

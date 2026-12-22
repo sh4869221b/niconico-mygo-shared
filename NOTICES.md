@@ -64,3 +64,5 @@
 [文字の再描画範囲を調べる処理の変更](tools/glyph-damage.patch) は `internal/scene/damage.go` と `internal/scene/transform.go` に適用し、`internal/scene/damage_test.go` を追加します。字形の境界と変形の有無を一度の走査で確認します。
 
 [固定字幕を含む描画内容の比較の変更](tools/stable-glyphs.patch) は `internal/scene/damage.go` と `internal/scene/damage_test.go` に適用します。描画命令の数が同じときは各命令を一度だけ比較し、変化のない字形のコピーと画像の更新範囲の計算を減らします。
+
+[Windows の短いラベルの計測](tools/label-burst.patch) は `internal/text/dwrite_windows.go` の複数行の作業領域を変更し、`internal/text/burst_windows.go`、`internal/text/burst_windows_test.go`、`ui/burst_windows.go` を追加します。同時に表示される短い文字列を段落に分けて一括計測し、通常のレイアウトキャッシュに挿入します。MyGo の採用コミットに変更はありません。
