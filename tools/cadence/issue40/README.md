@@ -53,4 +53,24 @@ python lab2/tools/cadence/run40.py play.jsonl series nd real,4200 960,1920 1 7 b
 | [trial](trial.csv) | Recorder で公開版と最初の候補 |
 | [record](record.csv) | Recorder で公開版と作業領域再利用を含む候補 |
 
-各行の `n` は反復回数。プレイヤー欄の n は Niconeon、d は Desktop。Recorder は n 側の試験用バイナリから共有描画コードを直接呼んだ。4,200 件、960 幅では、採用検討中の候補と公開版の両方で 50,400 字形。入力・寸法・段階ごとに全試行の (Hash, Glyphs, Count) を 64 ビット整数で照合し、最初の候補と次の候補のどちらも全 60 組で一致した。
+各行の `n` は反復回数。プレイヤー欄の n は Niconeon、d は Desktop。Recorder は n 側の試験用バイナリから共有描画コードを直接呼んだ。4,200 件、960 幅では、作業領域を再利用する候補と公開版の両方で 50,400 字形。入力・寸法・段階ごとに全試行の (Hash, Glyphs, Count) を 64 ビット整数で照合し、最初の候補と次の候補のどちらも全 60 組で一致した。
+
+## 再生結果と追試
+
+- [両アプリでの 224 回](play.csv) は上記の series で各 7 回。各時刻と GPU 区間は別系統で測定した。使用する映像は全試験で同じ。
+- 全画面での動画ドロップ、4 秒のコメント終了境界をまたぐシーク時間を切り分けるため、集計プログラムに停止時の表示数と時刻を追加。バイナリを変更せず下記を実行した。各 9 回ずつ、実行順を先の 7 回と逆に始めた。[高密度の追試](expiry.csv) と [停止時の表示数ごとの内訳](expiry-rows.csv)、[通常再生の追試](normal.csv) は元の 7 回と分けた。
+
+```powershell
+git -C lab2 checkout --detach 223da0221ba856bbba70c8aa4b4d947a91c1509b
+python lab2/tools/cadence/run40.py expiry.jsonl series nd 4200 1920 2 9 opt base
+python lab2/tools/cadence/run40.py normal.jsonl series nd real 1920 1,2 9 opt base
+```
+
+既存の計測フックなしのベンチマークも比較した。[v0.3.0](base-bench.txt) と [候補](opt-bench.txt) で順序を交互にし、各 7 プロセス、各 3 回。再現時は各ツリーで次を実行する。
+
+```powershell
+go test -c -mod=readonly -o bench.exe ./danmaku
+.\bench.exe '-test.run=^$' '-test.bench=^BenchmarkOverlayPaths$/^4200$/^(First|Seek|Paused)$' '-test.benchtime=3x' '-test.benchmem'
+```
+
+初回 222.86（220.62～226.90）→154.84（147.41～164.37）ms、戻り 2.52→2.49 ms、停止中 2.26→2.37 ms。停止・戻りの割当回数はそれぞれ 0 回・10 回のまま。通常の 1 倍・2 倍で全画面の 7 回と 9 回を合わせる場合は、各試行内の値を 16 個並べて中央値を計算する。

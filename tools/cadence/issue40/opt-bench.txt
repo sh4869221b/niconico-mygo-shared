@@ -1,0 +1,56 @@
+goos: windows
+goarch: amd64
+pkg: github.com/sh4869221b/niconico-mygo-shared/danmaku
+cpu: Intel(R) N150
+BenchmarkOverlayPaths/4200/First-4         	       3	 148486867 ns/op	14715421 B/op	   26961 allocs/op
+BenchmarkOverlayPaths/4200/Seek-4          	       3	   2542500 ns/op	    1685 B/op	      10 allocs/op
+BenchmarkOverlayPaths/4200/Paused-4        	       3	   2402933 ns/op	      16 B/op	       0 allocs/op
+PASS
+goos: windows
+goarch: amd64
+pkg: github.com/sh4869221b/niconico-mygo-shared/danmaku
+cpu: Intel(R) N150
+BenchmarkOverlayPaths/4200/First-4         	       3	 155962333 ns/op	14713789 B/op	   26960 allocs/op
+BenchmarkOverlayPaths/4200/Seek-4          	       3	   2491800 ns/op	    1685 B/op	      10 allocs/op
+BenchmarkOverlayPaths/4200/Paused-4        	       3	   2262133 ns/op	      16 B/op	       0 allocs/op
+PASS
+goos: windows
+goarch: amd64
+pkg: github.com/sh4869221b/niconico-mygo-shared/danmaku
+cpu: Intel(R) N150
+BenchmarkOverlayPaths/4200/First-4         	       3	 158561233 ns/op	14715141 B/op	   26960 allocs/op
+BenchmarkOverlayPaths/4200/Seek-4          	       3	   2679367 ns/op	    1685 B/op	      10 allocs/op
+BenchmarkOverlayPaths/4200/Paused-4        	       3	   2436933 ns/op	      16 B/op	       0 allocs/op
+PASS
+goos: windows
+goarch: amd64
+pkg: github.com/sh4869221b/niconico-mygo-shared/danmaku
+cpu: Intel(R) N150
+BenchmarkOverlayPaths/4200/First-4         	       3	 164365467 ns/op	14715362 B/op	   26961 allocs/op
+BenchmarkOverlayPaths/4200/Seek-4          	       3	   2484167 ns/op	    1685 B/op	      10 allocs/op
+BenchmarkOverlayPaths/4200/Paused-4        	       3	   2456500 ns/op	      16 B/op	       0 allocs/op
+PASS
+goos: windows
+goarch: amd64
+pkg: github.com/sh4869221b/niconico-mygo-shared/danmaku
+cpu: Intel(R) N150
+BenchmarkOverlayPaths/4200/First-4         	       3	 147412600 ns/op	14713370 B/op	   26958 allocs/op
+BenchmarkOverlayPaths/4200/Seek-4          	       3	   2491700 ns/op	    1685 B/op	      10 allocs/op
+BenchmarkOverlayPaths/4200/Paused-4        	       3	   2267967 ns/op	      16 B/op	       0 allocs/op
+PASS
+goos: windows
+goarch: amd64
+pkg: github.com/sh4869221b/niconico-mygo-shared/danmaku
+cpu: Intel(R) N150
+BenchmarkOverlayPaths/4200/First-4         	       3	 154839067 ns/op	14715280 B/op	   26961 allocs/op
+BenchmarkOverlayPaths/4200/Seek-4          	       3	   2578833 ns/op	    1685 B/op	      10 allocs/op
+BenchmarkOverlayPaths/4200/Paused-4        	       3	   2368633 ns/op	      16 B/op	       0 allocs/op
+PASS
+goos: windows
+goarch: amd64
+pkg: github.com/sh4869221b/niconico-mygo-shared/danmaku
+cpu: Intel(R) N150
+BenchmarkOverlayPaths/4200/First-4         	       3	 148484033 ns/op	14713437 B/op	   26958 allocs/op
+BenchmarkOverlayPaths/4200/Seek-4          	       3	   2488833 ns/op	    1685 B/op	      10 allocs/op
+BenchmarkOverlayPaths/4200/Paused-4        	       3	   2325100 ns/op	      16 B/op	       0 allocs/op
+PASS
