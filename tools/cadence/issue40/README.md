@@ -74,3 +74,19 @@ go test -c -mod=readonly -o bench.exe ./danmaku
 ```
 
 初回 222.86（220.62～226.90）→154.84（147.41～164.37）ms、戻り 2.52→2.49 ms、停止中 2.26→2.37 ms。停止・戻りの割当回数はそれぞれ 0 回・10 回のまま。通常の 1 倍・2 倍で全画面の 7 回と 9 回を合わせる場合は、各試行内の値を 16 個並べて中央値を計算する。
+
+## 公開後の最終確認
+
+同じ NUCBOX で改めて [Niconeon v0.1.24](https://github.com/sh4869221b/niconeon/tree/1d5e81e07d02baba7d438e680730c97758a2d825) と [Desktop v0.4.25](https://github.com/sh4869221b/niconico-desktop-mygo/tree/46ee1d501751908627a47a37a63cafa25c633b6f) のソースを取得。新しい一時ディレクトリでモジュールを取得し直し、共有 v0.3.1 のチェックサムと replace がないことを照合した。go mod vendor を使って同じ共有ソースのコピーに試験用の計測を適用した。配布 ZIP そのものの確認は [別の Windows 環境での起動・更新・新規インストール試験](https://github.com/sh4869221b/niconico-mygo-shared/actions/runs/51008205112) を参照。
+
+```powershell
+$owner = 'https://github.com/sh4869221b'
+git clone -q --depth 1 -b v0.1.24 "$owner/niconeon.git" n
+git clone -q --depth 1 -b v0.4.25 "$owner/niconico-desktop-mygo.git" d
+git clone -q --branch verify/issue-40 "$owner/niconico-mygo-shared.git" lab2
+$env:PYTHONUTF8='1'
+python lab2/tools/cadence/confirm.py
+python lab2/tools/cadence/run40.py final.jsonl series nd real,4200 960 2 1 final
+```
+
+[各 1 回の最終確認](final.csv)。全 4 回が停止・前後シーク・再開の最終段階 5 に到達した。これらの数値は性能比較の 7 回や追試の 9 回には含めていない。
