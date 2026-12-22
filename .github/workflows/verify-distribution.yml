@@ -1,0 +1,192 @@
+name: Published overlay players and Scoop
+on:
+  push:
+    branches: [verify/issue40-distribution]
+permissions:
+  contents: read
+env:
+  GOTOOLCHAIN: local
+  GOWORK: "off"
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ScoopInstaller/Scoop
+          ref: e6aa3b366bdee8ed138c1e0f7b85192ebdd35d0f
+          path: scoop_core
+          persist-credentials: false
+      - name: Check the shipped bytes, start both apps, install the old versions and update
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Only use disposable GitHub runners'}
+          $work = Join-Path $env:RUNNER_TEMP 'published'
+          $env:SCOOP = "$work/scoop"
+          $env:XDG_CONFIG_HOME = "$work/config"
+          $env:SCOOP_CACHE = "$work/cache"
+          $env:SCOOP_GLOBAL = "$work/global"
+          $dir = "$env:SCOOP/buckets/overlay/bucket"
+          $cfg = "$env:XDG_CONFIG_HOME/scoop"
+          $core = "$env:SCOOP/apps/scoop/current"
+          New-Item -ItemType Directory -Path $dir,$cfg,$core,"$env:SCOOP/shims" -Force | Out-Null
+          Copy-Item "$PWD/scoop_core/*" -Destination $core -Recurse
+          $scoop = "$core/bin/scoop.ps1"
+          @{ 'aria2-enabled'=$false; use_external_7zip=$false; use_isolated_path=$true; last_update=[DateTime]::Now.ToString("o") } | ConvertTo-Json | Set-Content "$cfg/config.json"
+          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+          Invoke-WebRequest "https://raw.githubusercontent.com/sh4869221b/niconeon/1d5e81e07d02baba7d438e680730c97758a2d825/tools/player-window.ps1" -OutFile "$work/player-window.ps1"
+          if ((Get-FileHash "$work/player-window.ps1").Hash -ne 'c8e4820f5fc5b65c6c0820f302e57c29cf9631ce9db31147981405aa8a46bcb6') {throw 'Unexpected window helper'}
+          . "$work/player-window.ps1"
+          function Wait-UI([string]$title,[scriptblock]$find) {
+            for ($t=0;$t -lt 100;$t++) {
+              if ($app.HasExited) {throw "Exited while looking for $title"}
+              try { $value = & $find; if ($null -ne $value) {return $value} }
+              catch { if ($t -eq 99) {throw} }
+              Start-Sleep -Milliseconds 100
+            }
+            throw "Timed out waiting for $title"
+          }
+          function Find-UI($root,[string]$label,$pattern) {
+            $byName = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$label)
+            Wait-UI $label {
+              foreach ($item in $root.FindAll([Windows.Automation.TreeScope]::Descendants,$byName)) {
+                $value = $null
+                if ($item.TryGetCurrentPattern($pattern,[ref]$value)) {return $value}
+              }
+            }
+          }
+          function Show-Rate {
+            $main = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+            if ($isN) {
+              (Find-UI $main 'メニュー' ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+            }
+            (Find-UI $main '設定' ([Windows.Automation.InvokePattern]::Pattern)).Invoke()
+            if ($isN) {
+              $hwnd = Wait-UI 'Niconeon settings HWND' {
+                $owned = [TrialPlayerWindow]::Find($app.Id,$app.MainWindowHandle,'設定')
+                if ($owned -ne [IntPtr]::Zero) {return $owned}
+              }
+              return [Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            }
+            $title = 'Niconico Desktop MyGo · 設定'
+            $byTitle = [Windows.Automation.AndCondition]::new(
+              [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$app.Id),
+              [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$title))
+            Wait-UI $title { [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children,$byTitle) }
+          }
+          function Confirm-Rate([string]$expected) {
+            $field = Find-UI $window '弾幕の描画上限' ([Windows.Automation.ValuePattern]::Pattern)
+            Wait-UI $expected { if ($field.Current.Value -ceq $expected) {$true} } | Out-Null
+            Write-Host "$name rate control = $expected"
+          }
+          foreach ($name in 'niconeon','niconico-desktop-mygo') {
+            $isN = $name -eq 'niconeon'
+            $version = if ($isN) {'0.1.24'} else {'0.4.25'}
+            $old = if ($isN) {'0.1.23'} else {'0.4.24'}
+            $program = if ($isN) {'NiconeonMyGo.exe'} else {'NiconicoDesktopMyGo.exe'}
+            $origin = "https://github.com/sh4869221b/$name/releases/download/v$version"
+            $hashes = (Invoke-WebRequest "$origin/SHA256SUMS.txt").Content
+            if ($hashes -is [byte[]]) { $hashes=[Text.Encoding]::UTF8.GetString($hashes) }
+            $bucket = 'https://raw.githubusercontent.com/sh4869221b/scoop-bucket'
+            $path = "$dir/$name.json"
+            Invoke-WebRequest "$bucket/63404a24dbc2bd163764aed16e200b991fb5f2d1/bucket/$name.json" -OutFile $path
+            if ((Get-Content $path -Raw|ConvertFrom-Json).version -cne $old) {throw 'Old version mismatch'}
+            pwsh -NoProfile -File $scoop install "overlay/$name" --arch 64bit --no-update-scoop --independent
+            if ($LASTEXITCODE -or !(Test-Path "$env:SCOOP/apps/$name/$old/$program")) {throw 'Install failed'}
+            Invoke-WebRequest "$bucket/4552747bf29125bb802be0a59d67b537b706d958/bucket/$name.json" -OutFile $path
+            $manifest = Get-Content $path -Raw | ConvertFrom-Json
+            $spec = $manifest.architecture.'64bit'
+            $zip = $spec.url.Split('/')[-1]
+            if ($manifest.version -cne $version -or $spec.url -cne "$origin/$zip" -or $spec.hash -notmatch '^[0-9a-f]{64}$' -or !(($hashes -split '\r?\n') -ccontains "$($spec.hash)  $zip")) {throw "Manifest mismatch for $name"}
+            Invoke-WebRequest "$origin/$zip" -OutFile "$work/$zip"
+            if ((Get-FileHash "$work/$zip").Hash -ne $spec.hash) {throw 'Published SHA mismatch'}
+            Expand-Archive "$work/$zip" "$work/$name"
+            $exe = "$work/$name/$program"
+            $info = go version -m -json $exe | ConvertFrom-Json
+            $shared = @($info.Deps | Where-Object { $_.Path -ceq 'github.com/sh4869221b/niconico-mygo-shared' })
+            if ($LASTEXITCODE -or $shared.Count -ne 1 -or $shared[0].Version -cne 'v0.3.1' -or $shared[0].Sum -cne 'h1:KFBzLytinCLjqpwpIz5JaXWgRZnKaN5SHt/Qr1rS2wc=' -or $shared[0].Replace) {throw "Shared mismatch for $name"}
+            if ($isN) {
+              if ((Get-Content "$work/$name/SOURCE.txt" -Raw).Trim() -cne '1d5e81e07d02baba7d438e680730c97758a2d825') {throw 'Niconeon source mismatch'}
+            } elseif (($info.Settings | Where-Object Key -eq 'vcs.revision').Value -cne '46ee1d501751908627a47a37a63cafa25c633b6f') {throw 'Desktop source mismatch'}
+            $oldAppData,$oldLocalAppData = $env:APPDATA,$env:LOCALAPPDATA
+            $app = $null
+            try {
+              $env:LOCALAPPDATA = $env:APPDATA = (New-Item -ItemType Directory -Path "$work/$name-profile").FullName
+              $app = Start-Process -FilePath $exe -WorkingDirectory "$work/$name" -PassThru
+              for ($i=0;$i -lt 200;$i++) {
+                Start-Sleep -Milliseconds 100
+                $app.Refresh()
+                if ($app.HasExited) {throw "$name exited at startup"}
+                if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -and $app.Responding) {break}
+              }
+              if ($i -eq 200) {throw "No responsive $name window"}
+              Write-Host "Started $name $version $($app.MainWindowTitle) with $($shared[0].Version) SHA256 $($spec.hash)"
+              $window = Show-Rate
+              Confirm-Rate 'ディスプレイ同期'
+              $prefs = if ($isN) {"$env:APPDATA/NiconeonMyGo/settings.json"} else {"$env:APPDATA/NiconicoDesktopMyGo/native-display.json"}
+              foreach ($limit in 30,60,120,0,30) {
+                $next = if ($limit) {"$limit fps"} else {'ディスプレイ同期'}
+                (Find-UI $window '弾幕の描画上限' ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+                (Find-UI $window $next ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+                Confirm-Rate $next
+                Wait-UI "$name persisted $limit" {
+                  if ((Test-Path $prefs) -and [int](Get-Content $prefs -Raw -ErrorAction Stop | ConvertFrom-Json).danmakuFPS -eq $limit) {$true}
+                } | Out-Null
+              }
+              (Find-UI $window '閉じる' ([Windows.Automation.InvokePattern]::Pattern)).Invoke()
+              Write-Host "$name verified all four options and profile storage"
+            } finally {
+              if ($app -and !$app.HasExited) {
+                $null=$app.CloseMainWindow()
+                if (!$app.WaitForExit(6000)) {$app.Kill()}
+              }
+            }
+            $env:APPDATA,$env:LOCALAPPDATA = $oldAppData,$oldLocalAppData
+            pwsh -NoProfile -File $scoop update $name --independent
+            $installed = "$env:SCOOP/apps/$name/current/$program"
+            if ($LASTEXITCODE -or (Get-FileHash $installed).Hash -ne (Get-FileHash $exe).Hash) {throw 'Update did not install the verified EXE'}
+            Write-Host "Scoop $name $old to $version OK"
+            $app = $null
+            try {
+              $env:LOCALAPPDATA = $env:APPDATA = "$work/$name-profile"
+              $app = Start-Process -FilePath $installed -WorkingDirectory (Split-Path $installed) -PassThru
+              Wait-UI 'installed app' { $app.Refresh(); if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -and $app.Responding) {$true} } | Out-Null
+              $window = Show-Rate
+              Confirm-Rate '30 fps'
+              (Find-UI $window '閉じる' ([Windows.Automation.InvokePattern]::Pattern)).Invoke()
+              Write-Host "$name restored persisted limit in Scoop-installed application"
+            } finally {
+              if ($app -and !$app.HasExited) {
+                $null=$app.CloseMainWindow()
+                if (!$app.WaitForExit(6000)) {$app.Kill()}
+              }
+              $env:APPDATA,$env:LOCALAPPDATA = $oldAppData,$oldLocalAppData
+            }
+          }
+          # Repeat with empty local state and only the two published manifests.
+          $published = $dir
+          $env:SCOOP = "$work/fresh-scoop"
+          $env:SCOOP_CACHE = "$work/fresh-cache"
+          $env:XDG_CONFIG_HOME = "$work/fresh-config"
+          $dir = "$env:SCOOP/buckets/overlay/bucket"
+          $freshCfg = "$env:XDG_CONFIG_HOME/scoop"
+          $core = "$env:SCOOP/apps/scoop/current"
+          New-Item -ItemType Directory -Path $dir,$freshCfg,$core,"$env:SCOOP/shims" -Force | Out-Null
+          Copy-Item "$PWD/scoop_core/*" -Destination $core -Recurse
+          Copy-Item "$cfg/config.json" "$freshCfg/config.json"
+          $scoop = "$core/bin/scoop.ps1"
+          foreach ($name in 'niconeon','niconico-desktop-mygo') {
+            Copy-Item "$published/$name.json" -Destination "$dir/$name.json"
+            $program = if ($name -eq 'niconeon') {'NiconeonMyGo.exe'} else {'NiconicoDesktopMyGo.exe'}
+            $version = (Get-Content "$dir/$name.json" -Raw | ConvertFrom-Json).version
+            pwsh -NoProfile -File $scoop install "overlay/$name" --arch 64bit --no-update-scoop --independent
+            if ($LASTEXITCODE -or !(Test-Path "$env:SCOOP/apps/$name/$version/$program")) {throw 'Fresh install failed'}
+            if ((Get-FileHash "$env:SCOOP/apps/$name/current/$program").Hash -ne (Get-FileHash "$work/$name/$program").Hash) {throw 'Fresh install EXE mismatch'}
+            Write-Host "Scoop $name $version fresh install OK"
+          }
