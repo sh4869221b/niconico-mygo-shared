@@ -207,8 +207,10 @@ func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetri
 	// One caption cannot reach the standalone hint threshold.
 	multiple := d.Next+1 < len(comments) && comments[d.Next+1].Start <= ms
 	adjustment, changed := 0, false
+ primeAt:=d.Next
 	for d.Next < len(comments) && comments[d.Next].Start <= ms {
-		c := comments[d.Next]
+		if d.Next==primeAt {primeAt+=d.primeBatch(comments[d.Next:],ms,start)}
+        c := comments[d.Next]
 		if c.End <= d.placement.cut {
 			// A shorter fixed caption can expire before an earlier
 			// scrolling one. Skip it even inside the surviving run.

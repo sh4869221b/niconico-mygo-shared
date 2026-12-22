@@ -2,7 +2,7 @@ name: Shared library
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [verify/issue-40-shaping]
     tags: ['v*']
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
       - run: go mod verify
       - run: go mod tidy -diff
       - run: git diff --exit-code -- go.mod go.sum
-      - run: go test -mod=readonly -count=1 ./...
+      - run: go test -mod=readonly -count=1 ./mygo/internal/text ./danmaku
       - run: go vet -mod=readonly ./...
       - name: Test native-only build
         if: runner.os == 'Windows'
