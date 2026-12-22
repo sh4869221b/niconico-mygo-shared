@@ -1,0 +1,57 @@
+func workload(kind string) []timedComment {
+ var items []timedComment
+ add:=func(body string, at int64,commands ...string){items=append(items,timedComment{Body:body,VposMs:at,Commands:commands})}
+ switch kind {
+ case "real","off":
+  var all []struct {Vpos int64;Content string;Mail []string}
+  raw,err:=os.ReadFile(os.Getenv("SAMPLE"));if err!=nil{panic(err)}
+  if err=json.Unmarshal(raw,&all);err!=nil{panic(err)}
+  for _,r:=range all { add(r.Content,r.Vpos*10,r.Mail...) }
+ case "256","320","4200","15000","art":
+  count,_:=strconv.Atoi(kind);if kind=="art"{count=90}
+  for i:=0;i<count;i++ {
+    at:=int64(1000)
+    if kind=="15000"{at=int64(i)*25}
+    if kind=="320"{at+=int64(i%8)*10}
+    if kind=="art" {
+        at+=int64(i)*25
+        add(fmt.Sprintf("第%d行　",i)+strings.Repeat("花月雪星",20)+"\n　╰☆╯\n"+strings.Repeat("　",16)+"右",at,[]string{"ue","shita","naka"}[i%3]);continue
+    }
+    var cmd []string
+    mod:=9;if kind=="15000"{mod=13}
+    if i%mod==0{cmd=[]string{"ue"};if mod==13{cmd=append(cmd,"big")}}
+    if i%mod==1{cmd=[]string{"shita"}}
+    add(fmt.Sprintf("弾幕 %04d",i),at,cmd...)
+  }
+ default: return rows(kind)
+ }
+ sort.SliceStable(items,func(i,j int)bool{return items[i].VposMs<items[j].VposMs})
+ return items
+}
+type cost struct{Ns int64;Bytes,Allocs,GC,Pause uint64;Stages [4]int64;Atlas [6]int64;Count,Glyphs int; Hash uint64}
+func record(width int, kind string) {
+ messages:=workload(kind)
+ cues:=dm.Cues(messages,func(m *timedComment)(string,int64,[]string){return m.Body,m.VposMs,m.Commands})
+ var d dm.Overlay
+ ms:=int64(1700)
+ if kind=="15000"{ms=6000}
+ rect:=ui.Rect{W:float32(width),H:float32(width*9/16)}
+ rec:=ui.NewRecorder(func(c *ui.Context){d.Draw(c,rect,cues,ms,nil)},ui.RecorderOptions{Width:width,Height:width*9/16})
+ defer rec.Close()
+ measure:=func(k int)cost{
+    dm.Stage=[4]int64{};ui.StageAtlas(true)
+    var a,b runtime.MemStats;runtime.ReadMemStats(&a)
+    begin:=time.Now()
+    f:=rec.Frame(time.Duration(k)*time.Millisecond)
+    ns:=time.Since(begin).Nanoseconds()
+    runtime.ReadMemStats(&b)
+    h:=uint64(14695981039346656037)
+    for _,l:=range d.Active{box:=l.Bounds(rect,ms);for _,x:=range [...]float32{float32(l.Row),l.Y,l.Width,l.Height,box.X,box.Y}{ h=(h^uint64(math.Float32bits(x)))*1099511628211 }}
+    return cost{ns,b.TotalAlloc-a.TotalAlloc,b.Mallocs-a.Mallocs,uint64(b.NumGC-a.NumGC),b.PauseTotalNs-a.PauseTotalNs,dm.Stage,ui.StageAtlas(false),len(d.Active),len(f.Glyphs),h}
+ }
+ a:=measure(0);b:=measure(1);ms+=int64(200);if kind=="15000"{ms=12000}
+ d.RebuildActive();fwd:=measure(2);ms=1500;if kind=="15000"{ms=6000}
+ d.RebuildActive();back:=measure(3);ms=1700;if kind=="15000"{ms=6000}
+ d.RebuildActive();replay:=measure(4)
+ json.NewEncoder(os.Stdout).Encode([]cost{a,b,fwd,back,replay})
+}
