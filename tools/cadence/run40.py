@@ -63,6 +63,7 @@ def sample(build,app,kind,width,rate,mode):
                 if idle()<180 or time.monotonic()-start>40:
                     p.kill();p.communicate();raise SystemExit('User active or timeout')
     if idle()<180:raise SystemExit('Stop: input during playback')
+    if build=='trace': print(err.decode('utf8',errors='replace')[:900],flush=True)
     if p.returncode or not out:raise RuntimeError((p.returncode,err[:500]))
     if mode=='profile':return {}
     data=json.loads(out)
