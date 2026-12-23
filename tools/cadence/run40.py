@@ -54,6 +54,7 @@ def sample(build,app,kind,width,rate,mode):
     env={**os.environ,'APPDATA':str(profile),'LOCALAPPDATA':str(profile),'SAMPLE':str(root/'sample.json'),'DXGI_OBSERVE':'0'}
     if mode=='profile':env['CPU_PROFILE']=str(root/(build+'.pprof'))
     cmd=[cwd/'probe40.exe',here/'60hd.mp4',str(rate),kind,mode,str(width)]
+    if build in ('side','orig','prev','early'): cmd[1]=cwd/(kind+'.mp4')
     with subprocess.Popen(cmd,env=env,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=subprocess.CREATE_NO_WINDOW) as p:
         start=time.monotonic()
         while True:
