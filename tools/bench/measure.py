@@ -18,6 +18,7 @@ func (r *Recorder) ProbeStats() (uint64,int,int) {return r.rt.text.ProbeStats()}
 ''')
     source("danmaku/measure_probe_test.go",(here/"measure.go.in").read_text(encoding='utf8'))
     source("danmaku/alternatives_test.go",(here/"alternatives.go.in").read_text(encoding="utf8"))
+    source("danmaku/interval_test.go",(here/"interval.go.in").read_text(encoding="utf8"))
     if "heldRows" not in (root/"danmaku/overlay.go").read_text(encoding="utf8"):
         path=tmp/"measure_probe_test.go"
         path.write_text(path.read_text().replace("+float64(cap(d.heldRows))*4",""))

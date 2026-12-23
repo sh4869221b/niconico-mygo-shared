@@ -1,0 +1,274 @@
+// Isolated experiment, not a public API. Workers receive a read-only cue
+// slice and a snapshot of numeric measurements. No font or window handle
+// crosses the handoff. Cache only whole placement intervals, so an interval
+// hit knows every later collision decision through the next natural cut.
+package danmaku
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+)
+
+type spanProbe struct {
+	generation  int
+	from, until int64
+	first       int
+	boxes       []Box
+}
+
+type probeCache struct {
+	generation   int
+	limit, bytes int
+	spans        []spanProbe
+	cancel       context.CancelFunc
+}
+
+func (q *probeCache) invalidate() {
+	if q.cancel != nil {
+		q.cancel()
+		q.cancel = nil
+	}
+	q.generation++
+	q.spans = nil
+	q.bytes = 0
+}
+
+func (q *probeCache) accept(s spanProbe) {
+	if s.generation != q.generation {
+		return
+	}
+	cost := func(s spanProbe) int { return int(unsafe.Sizeof(s)) + cap(s.boxes)*int(unsafe.Sizeof(Box{})) }
+	if cost(s) > q.limit {
+		return
+	}
+	for q.bytes+cost(s) > q.limit {
+		q.bytes -= cost(q.spans[0])
+		q.spans[0] = spanProbe{}
+		q.spans = q.spans[1:]
+	}
+	q.bytes += cost(s)
+	q.spans = append(q.spans, s)
+}
+
+// Main-thread snapshot. The source and its ordering are immutable until a
+// new generation. Missing measurements stop prediction at a clean cut.
+func (q *probeCache) launch(cs []Cue, view ui.Rect, ready map[MeasureKey]Metrics, horizon int64) <-chan spanProbe {
+	q.invalidate()
+	ctx, cancel := context.WithCancel(context.Background())
+	q.cancel = cancel
+	generation := q.generation
+	out := make(chan spanProbe, 1)
+	numeric := maps.Clone(ready)
+	go func() {
+		defer close(out)
+		worker := Overlay{Width: view.W, Height: view.H, Measures: numeric}
+		p := &worker.placement
+		// Earliest complete cuts first. Never extend a partial cut with
+		// collision state computed for a different viewport.
+		for from := int64(0); from < min(horizon, 30000); {
+			if ctx.Err() != nil {
+				return
+			}
+			lo := p.restart(cs, from, true)
+			until := p.nextCut
+			if until == 0 {
+				until = cs[len(cs)-1].Start + ScrollLifetime
+			}
+			if until > min(horizon, 30000) || until <= from {
+				return
+			}
+			hi := firstEntrance(cs, until)
+			// Include all possible forward fixed-caption reservations.
+			for i := lo; i < len(cs) && cs[i].Start < until+ScrollLifetime; i++ {
+				if ctx.Err() != nil {
+					return
+				}
+				if cs[i].End > p.cut {
+					if _, ok := worker.CachedMeasure(cs[i].MeasureKey()); !ok {
+						return
+					}
+				}
+			}
+			s := spanProbe{generation: generation, from: from, until: until, first: lo, boxes: make([]Box, hi-lo)}
+			for j := lo; j < hi; j++ {
+				if ctx.Err() != nil {
+					return
+				}
+				if cs[j].End <= p.cut {
+					continue
+				}
+				m, _ := worker.CachedMeasure(cs[j].MeasureKey())
+				s.boxes[j-lo] = worker.placeCue(cs, j, m, nil)
+			}
+			select {
+			case out <- s:
+			case <-ctx.Done():
+				return
+			}
+			from = until
+		}
+	}()
+	return out
+}
+
+func (q *probeCache) seek(d *Overlay, r ui.Rect, cs []Cue, ms int64) bool {
+	d.RebuildActive()
+	for _, s := range q.spans {
+		if ms < s.from || ms >= s.until {
+			continue
+		}
+		d.placement.restart(cs, ms, true)
+		for i, b := range s.boxes {
+			d.placement.boxes[i+s.first].Box = b
+		}
+		d.Next = firstEntrance(cs, ms-ScrollLifetime+1)
+		clear(d.Active)
+		clear(d.Layouts)
+		d.Active, d.Layouts = d.Active[:0], d.Layouts[:0]
+		d.Last = ms
+		d.advance(r, cs, ms, nil)
+		return true
+	}
+	d.advance(r, cs, ms, nil)
+	return false
+}
+
+func probeStream() ([]Cue, ui.Rect, map[MeasureKey]Metrics) {
+	cs := replayCase{name: "mixed", total: 15000, live: 1000}.stream()
+	r := ui.Rect{W: 1920, H: 1080}
+	m := map[MeasureKey]Metrics{}
+	for i, c := range cs {
+		m[c.MeasureKey()] = Metrics{Width: float32(80 + i%59*10), Height: float32(26 + i%23), FontSize: 26, FitWidth: r.W}
+	}
+	return cs, r, m
+}
+
+func TestProbeIntervals(t *testing.T) {
+	cs, r, metrics := probeStream()
+	q := probeCache{limit: 1 << 20}
+	makeD := func() *Overlay { return &Overlay{Width: r.W, Height: r.H, Measures: maps.Clone(metrics)} }
+	d := makeD()
+	old := q.launch(cs, r, metrics, 30000)
+	q.invalidate()
+	for s := range old {
+		q.accept(s)
+	}
+	if len(q.spans) != 0 {
+		t.Fatal("canceled job")
+	}
+	early := q.launch(cs, r, map[MeasureKey]Metrics{}, 30000)
+	if q.seek(d, r, cs, 4100) {
+		t.Fatal("hit with incomplete metrics")
+	}
+	if _, ok := <-early; ok {
+		t.Fatal("shaped a missing key")
+	}
+	for s := range q.launch(cs, r, metrics, 30000) {
+		q.accept(s)
+	}
+	if len(q.spans) < 2 {
+		t.Fatal("no spans")
+	}
+	times := []int64{100, 4500, 4500, 15020, 8300, 1300, 25250, 16000, 45000, 2300}
+	for _, s := range q.spans {
+		times = append(times, s.from, s.until-1, s.until)
+	}
+	hits := 0
+	for _, at := range times {
+		if q.seek(d, r, cs, at) {
+			hits++
+		}
+		ref := makeD()
+		for step, ms := range []int64{at, at, at + 33, at + 267, at + 1100, at + 4100} {
+			if step != 0 {
+				d.advance(r, cs, ms, nil)
+			}
+			ref.advance(r, cs, ms, nil)
+			if d.Next != ref.Next || !slices.Equal(d.Active, ref.Active) {
+				t.Fatalf("at %d → %d next=%d/%d count=%d/%d", at, ms, d.Next, ref.Next, len(d.Active), len(ref.Active))
+			}
+			if ms == at && qualityAt(d, r) != qualityAt(ref, r) {
+				t.Fatal("placement quality")
+			}
+		}
+	}
+	if hits == 0 || hits == len(times) {
+		t.Fatal(hits)
+	}
+	saved := q.spans[0]
+	for _, why := range []string{"video", "history", "filter", "viewport", "scale", "font"} {
+		q.invalidate()
+		q.accept(saved)
+		if len(q.spans) != 0 || q.bytes != 0 {
+			t.Fatal(why)
+		}
+	}
+	t.Logf("seeks=%d hits=%d misses=%d", len(times), hits, len(times)-hits)
+}
+
+func BenchmarkIntervals(b *testing.B) {
+	cs, r, m := probeStream()
+	for _, tc := range []struct {
+		name  string
+		span  int64
+		limit int
+	}{{"first", 10000, 1 << 20}, {"all", 30000, 1 << 20}, {"small", 30000, 128 << 10}} {
+		b.Run(tc.name, func(b *testing.B) {
+			q := probeCache{limit: tc.limit}
+			var first, total time.Duration
+			b.ReportAllocs()
+			for b.Loop() {
+				began := time.Now()
+				for s := range q.launch(cs, r, m, tc.span) {
+					if len(q.spans) == 0 {
+						first += time.Since(began)
+					}
+					q.accept(s)
+				}
+				total += time.Since(began)
+			}
+			b.ReportMetric(float64(first.Nanoseconds())/float64(b.N), "first-ns")
+			b.ReportMetric(float64(total.Nanoseconds())/float64(b.N), "all-ns")
+			b.ReportMetric(float64(q.bytes), "cache-B")
+			b.ReportMetric(float64(len(q.spans)), "spans")
+		})
+	}
+	for _, kind := range []string{"sequential", "cached", "miss"} {
+		b.Run(kind, func(b *testing.B) {
+			d := Overlay{Width: r.W, Height: r.H, Measures: m}
+			q := probeCache{limit: 1 << 20}
+			if kind == "cached" {
+				for s := range q.launch(cs, r, m, 30000) {
+					q.accept(s)
+				}
+			}
+			if kind == "miss" {
+				for s := range q.launch(cs, r, m, 30000) {
+					if s.from > 20000 {
+						q.accept(s)
+					}
+				}
+			}
+			times := make([]int64, 0, 256)
+			hit := 0
+			for b.Loop() {
+				at := int64(1000 + (len(times)*7349)%18000)
+				began := time.Now()
+				if q.seek(&d, r, cs, at) {
+					hit++
+				}
+				d.advance(r, cs, at+33, nil)
+				times = append(times, time.Since(began).Nanoseconds())
+			}
+			slices.Sort(times)
+			b.ReportMetric(float64(times[len(times)-1-len(times)/100]), "p99-ns")
+			b.ReportMetric(float64(hit)/float64(len(times)), "ratio")
+		})
+	}
+}
