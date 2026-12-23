@@ -1,0 +1,140 @@
+package danmaku
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+)
+
+func TestProbeIDs(t *testing.T) {
+	cs := replayCase{name: "mixed", total: 15000, live: 1000}.stream()
+	type idKey struct {
+		id    uint16
+		size  float32
+		fixed bool
+	}
+	ids := make(map[string]uint16)
+	byID := make(map[idKey]Metrics)
+	direct := &Overlay{Width: 640, Measures: make(map[MeasureKey]Metrics)}
+	batch := &StartMetrics{Entries: make(map[MeasureKey]Metrics), ThroughMS: 5000}
+	key := func(k MeasureKey) idKey {
+		id, ok := ids[k.Body]
+		if !ok {
+			id = uint16(len(ids))
+			ids[k.Body] = id
+		}
+		return idKey{id, k.Size, k.Fixed}
+	}
+	for i := range cs {
+		c := &cs[i]
+		c.Body = fmt.Sprint(i % 37)
+		c.Style.Size = []float32{15, 26, 38}[i%3]
+		k := c.MeasureKey()
+		m := Metrics{FontSize: k.Size, FitWidth: 640, Width: float32(i + 1)}
+		direct.Measures[k] = m
+		byID[key(k)] = m
+		if c.Start <= 5000 {
+			batch.Entries[k] = m
+		}
+	}
+	for _, w := range []float32{640, 320, 960, 640} {
+		direct.Width = w
+		for _, c := range cs {
+			k := c.MeasureKey()
+			m, ok := direct.CachedMeasure(k)
+			id := key(k)
+			alt, found := byID[id]
+			if m != alt || ok != (found && (!id.fixed || alt.FitWidth == w)) {
+				t.Fatal(k)
+			}
+			if _, present := batch.Lookup(c, k); present != (c.Start <= 5000) {
+				t.Fatal(c.Start)
+			}
+		}
+	}
+}
+
+// Keep independent expiry order. Merge remaining indexes for the
+// painter and reverse hit order, including ties in entrance times.
+type expiryQueues struct {
+	byKind [2][]int
+	order  []int
+}
+
+func (q *expiryQueues) rebuild(cs []Cue, ms int64) {
+	for j := range q.byKind {
+		q.byKind[j] = q.byKind[j][:0]
+	}
+	for i, c := range cs {
+		if c.Start > ms {
+			break
+		}
+		if c.End <= ms {
+			continue
+		}
+		k := 0
+		if c.Style.Position != Scroll {
+			k = 1
+		}
+		q.byKind[k] = append(q.byKind[k], i)
+	}
+}
+func (q *expiryQueues) display(cs []Cue, ms int64) {
+	var active [2][]int
+	for k, group := range q.byKind {
+		for len(group) > 0 && cs[group[0]].End <= ms {
+			group = group[1:]
+		}
+		active[k] = group
+	}
+	a, b := active[0], active[1]
+	q.order = q.order[:0]
+	for len(a) > 0 && len(b) > 0 {
+		if a[0] < b[0] {
+			q.order = append(q.order, a[0])
+			a = a[1:]
+		} else {
+			q.order = append(q.order, b[0])
+			b = b[1:]
+		}
+	}
+	q.order = append(q.order, a...)
+	q.order = append(q.order, b...)
+}
+
+func TestProbeExpiry(t *testing.T) {
+	cs := replayCase{name: "mixed", total: 15000, live: 1000}.stream()
+	var q expiryQueues
+	for _, at := range []int64{0, 2050, 3200, 4001, 10000, 3333, 2999, 2999, 12, 55555} {
+		q.rebuild(cs, at)
+		for _, ms := range []int64{at, at + 1, at + 100, at + 4000} {
+			q.display(cs, ms)
+			var want []int
+			for i, c := range cs {
+				if c.Start <= at && c.End > ms {
+					want = append(want, i)
+				}
+			}
+			if !slices.Equal(want, q.order) {
+				t.Fatal(at, ms)
+			}
+		}
+	}
+}
+
+func BenchmarkQueue(b *testing.B) {
+	for _, n := range []int{50, 500, 1000, 3000} {
+		cs := replayCase{name: "mixed", total: n, live: n}.stream()
+		var q expiryQueues
+		q.rebuild(cs, 3999)
+		q.display(cs, 4000)
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				q.display(cs, 4000)
+			}
+			size := cap(q.order) + cap(q.byKind[0]) + cap(q.byKind[1])
+			b.ReportMetric(float64(8*size), "extra-B")
+		})
+	}
+}
