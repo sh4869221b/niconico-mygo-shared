@@ -39,7 +39,7 @@ patch('mygo/internal/gpu/d3d11/d3d11.go',[('import (','import (\n"slices"\n"math
  globals := [4]float32{float32(s.Width), float32(s.Height), s.ProbeMS, 0}''')], '\nvar ProbeBytes,ProbeReuse,ProbeAnchors int64\n')
 patch('mygo/internal/gpu/d3d11/shader.go',[('import (','import (\n"os"')],'''
 func init(){
- if os.Getenv("MYGO_PROBE")!="gpu"{return}
+ if os.Getenv("MYGO_PROBE")!="gpu" && os.Getenv("MYGO_PROBE")!="jit"{return}
  move:=`
  if (i.border.w == -1 && (i.params.x == 2 || i.params.x == 3 || i.params.x == 5)) {
     precise float x = i.border.x - i.border.y * (pad.x - i.border.z);
