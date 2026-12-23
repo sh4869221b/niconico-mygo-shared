@@ -380,3 +380,44 @@ func TestOverlayShortSeek(t *testing.T) {
 	d.InvalidateLayout()
 	draw(0)
 }
+
+func TestPackedLayoutsAcrossSparseRefilter(t *testing.T) {
+	cs := make([]Cue, 600)
+	for i := range cs {
+		cs[i] = movieCue(Scroll, 0)
+		cs[i].Body = strings.Repeat("long label ", 12) + strconv.Itoa(i)
+		cs[i].Row = uint16(12000 + 5*i)
+	}
+	var d Overlay
+	r := ui.Rect{W: 640, H: 360}
+	ms := int64(500)
+	rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, r, cs, ms, nil) }, ui.RecorderOptions{Width: 640, Height: 360})
+	defer rec.Close()
+	rec.Frame(0)
+	saved := d.Layouts[123]
+	cs = cs[17:]
+	d.Refilter()
+	rec.Frame(time.Second)
+	if d.Layouts[106] != saved || len(d.held) != len(cs)+17 || cap(d.held) > 2*len(cs) {
+		t.Fatal("lost sparse layout or used raw row as pointer index")
+	}
+	for _, i := range d.heldRows {
+		if i != 0 {
+			t.Fatal("stale row mapping")
+		}
+	}
+	for _, l := range d.held {
+		if l != (ui.LabelLayout{}) {
+			t.Fatal("stale layout reference")
+		}
+	}
+	d.SetFontSize(40)
+	rec.Frame(2 * time.Second)
+	if d.Layouts[106] == saved || d.Active[106].FontSize != 40 {
+		t.Fatal("font change reused old geometry")
+	}
+	d.InvalidateLayout()
+	if d.liveLayouts(ms) != nil {
+		t.Fatal("reused invalidated layouts")
+	}
+}
