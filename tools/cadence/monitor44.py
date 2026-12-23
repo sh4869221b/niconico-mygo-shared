@@ -86,5 +86,11 @@ if opening.exists() and "pp.cues=cues" in s:
     mapping["Replace"][str(opening)]=str(dest)
 s=s.replace('type point struct {','var probeTried,probeAdopted int\ntype point struct {\nTried,Adopted int;')
 s=s.replace('last.MF=video.ReportFrames;','last.Tried,last.Adopted=probeTried,probeAdopted;last.MF=video.ReportFrames;')
+if out.name in ('trace-n', 'app-n', 'ref-n'):
+    # Real header, video, status, and playback controls. Do not call
+    # application.start or read user settings and login on the test PC.
+    old='draw:=func(c *ui.Context){ui.Column(c).Fill().Children(func(){pp.drawVideo(c)})}'
+    assert old in s
+    s=s.replace(old,'a.settings.values.Offline=true; a.volume=0; draw:=a.draw')
 p.write_text(s,encoding='utf8')
 (out/'overlay.json').write_text(json.dumps(mapping))
