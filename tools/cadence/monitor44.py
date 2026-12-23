@@ -75,6 +75,11 @@ if opening.exists() and "pp.cues=cues" in s:
     code=opening.read_text(encoding='utf8')
     assert 'd.opening = w' in code and 'w.batch = &danmaku.StartMetrics' in code
     code=code.replace('d.opening = w','probeTried++;d.opening = w').replace('w.batch = &danmaku.StartMetrics','probeAdopted+=n;w.batch = &danmaku.StartMetrics')
+    if out.name == 'early-n':
+        # Local read as in the candidate, no separate shaper.
+        entry='func (d *danmakuOverlay) prepareOpening(r ui.Rect, scale float32) {'
+        assert entry in code
+        code=code.replace(entry,entry+'\n return')
     if out.name == 'trace-n':
         code=code.replace('probeTried++;', 'probeTried++;println("try",time.Now().UnixMilli(),v.width,v.height,v.scale,v.font);')
         code=code.replace('if extent == nil {','println("factory",time.Now().UnixMilli(),extent!=nil);if extent == nil {')
