@@ -81,6 +81,9 @@ func (d *Overlay) sampleVideo(now time.Time, ms int64) {
 	if playing != v.running || rate != v.rate || ms < d.Last || !playing {
 		v.due = time.Time{}
 	}
+	if v.sampled && v.rate != rate {
+		d.Prewarm.Reset()
+	}
 	v.running, v.rate = playing, rate
 	if playing && !v.due.IsZero() && now.Before(v.due) {
 		return

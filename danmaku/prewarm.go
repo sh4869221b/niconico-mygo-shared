@@ -53,7 +53,7 @@ func (d *Overlay) PrepareFrame(r ui.Rect, scale float32, cues []Cue, ms int64, f
 		return
 	}
 	next := max(d.Next, p.scanned)
-	if next >= len(cues) || next >= d.Next+ScanLimit || len(p.Prepared) >= PreparedLimit || cues[next].Start-ms > LookaheadMS {
+	if next >= len(cues) || next >= d.Next+ScanLimit || len(p.Prepared) >= PreparedLimit || cues[next].Start-ms > d.lookaheadMS() {
 		return
 	}
 	deadline := time.Now().Add(measureBudget)
@@ -71,7 +71,7 @@ func (d *Overlay) PrepareUpcoming(cues []Cue, ms int64, withinBudget func() bool
 	for i, added := p.scanned, 0; i < min(len(cues), d.Next+ScanLimit) &&
 		added < MeasuresPerFrame && len(p.Prepared) < PreparedLimit; i++ {
 		cue := cues[i]
-		if cue.Start <= ms || cue.Start-ms > LookaheadMS || !withinBudget() {
+		if cue.Start <= ms || cue.Start-ms > d.lookaheadMS() || !withinBudget() {
 			break
 		}
 		key := cue.MeasureKey()
@@ -123,4 +123,13 @@ func (d *Overlay) startMeasure(start *StartMetrics, cue Cue, key MeasureKey) (Me
 		return Metrics{}, false
 	}
 	return m, ok
+}
+
+// Preserve the direct Draw and 1x window. At higher rates keep roughly
+// the same wall-clock lead without changing the frame request cadence.
+func (d *Overlay) lookaheadMS() int64 {
+	if rate := d.video.rate; rate > 1 {
+		return int64(min(3, rate) * LookaheadMS)
+	}
+	return LookaheadMS
 }

@@ -261,3 +261,35 @@ func TestVideoMonitorChangeAndPrewarm(t *testing.T) {
 		}
 	}
 }
+
+func TestLookaheadMediaWindow(t *testing.T) {
+	for _, tc := range []struct {
+		rate float64
+		ms   int64
+	}{{.5, 2500}, {1, 2500}, {1.5, 3750}, {2, 5000}, {3, 7500}, {8, 7500}} {
+		var d Overlay
+		clock := testClock{rate: tc.rate}
+		cues := []Cue{movieCue(Scroll, tc.ms), movieCue(Scroll, tc.ms+1)}
+		cues[1].Body = "later"
+		r := ui.Rect{W: 320, H: 180}
+		rec := ui.NewRecorder(func(ctx *ui.Context) { d.DrawVideo(ctx, r, cues, &clock, 0, nil) }, ui.RecorderOptions{Width: 320, Height: 180})
+		rec.Frame(0)
+		d.PrepareUpcoming(cues, 0, func() bool { return true }, nil)
+		if _, ok := d.Prewarm.Prepared[cues[0].MeasureKey()]; !ok || len(d.Prewarm.Prepared) != 1 {
+			t.Fatal(tc, d.Prewarm.Prepared)
+		}
+		clock.rate = 1
+		clock.stopped = true
+		rec.Frame(time.Second)
+		if tc.rate > 1 && len(d.Prewarm.Prepared) > 0 {
+			t.Fatal("old rate retained")
+		}
+		d.RebuildActive()
+		clock.at = time.Duration(tc.ms) * time.Millisecond
+		rec.Frame(time.Second * 2)
+		if len(d.Active) != 1 || len(d.Prewarm.Prepared) > 0 {
+			t.Fatal(tc)
+		}
+		rec.Close()
+	}
+}
