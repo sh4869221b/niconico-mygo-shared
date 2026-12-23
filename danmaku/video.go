@@ -35,7 +35,12 @@ type videoFrames struct {
 
 // StopVideo drops the retained clock and cues. Call when hiding or detaching
 // the overlay. A new view without DrawVideo also stops repaint requests.
-func (d *Overlay) StopVideo() { d.video = videoFrames{} }
+func (d *Overlay) StopVideo() {
+	if d.video.clock != nil && d.Prewarm.batch != nil {
+		d.Prewarm.Reset()
+	}
+	d.video = videoFrames{}
+}
 
 // DrawVideo binds a live video clock to a single paint layer. A non-positive
 // maxFPS follows display refresh. A positive value caps motion independently
@@ -80,6 +85,9 @@ func (d *Overlay) sampleVideo(now time.Time, ms int64) {
 	playing := v.clock.Playing() && !v.clock.Buffering() && rate > 0
 	if playing != v.running || rate != v.rate || ms < d.Last || !playing {
 		v.due = time.Time{}
+	}
+	if v.sampled && v.rate != rate {
+		d.Prewarm.Reset()
 	}
 	v.running, v.rate = playing, rate
 	if playing && !v.due.IsZero() && now.Before(v.due) {

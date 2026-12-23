@@ -1,6 +1,9 @@
 package danmaku
 
-import "testing"
+import (
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	"testing"
+)
 
 // A burst of simultaneous comments exercises both first-fit and overflow.
 func BenchmarkDanmakuLanes(b *testing.B) {
@@ -79,4 +82,50 @@ func BenchmarkFixedSequence(b *testing.B) {
 			}
 		})
 	}
+}
+
+// Sample outside the timed path. Sum the pairwise overlap clipped to the
+// viewport. Count scrolling pairs whose left edges swap during coexistence.
+// The separate Y comparison follows survivors across adjacent samples.
+type placementQuality struct {
+	area          float64
+	passes, moved int
+}
+
+func qualityAt(d *Overlay, r ui.Rect) placementQuality {
+	var q placementQuality
+	for i := range d.Active {
+		a := &d.Active[i]
+		x := a.left(d.Last, r.W, a.Style.Position)
+		for j := 0; j < i; j++ {
+			b := &d.Active[j]
+			h := min(r.H, a.Y+a.Height, b.Y+b.Height) - max(float32(0), a.Y, b.Y)
+			if h <= 0 {
+				continue
+			}
+			y := b.left(d.Last, r.W, b.Style.Position)
+			q.area += float64(h * max(0, min(r.W, x+a.Width, y+b.Width)-max(float32(0), x, y)))
+			if a.Style.Position == Scroll && b.Style.Position == Scroll && a.Start > b.Start {
+				end := min(a.End, b.End)
+				if a.X(end, r.W) < b.X(end, r.W) {
+					q.passes++
+				}
+			}
+		}
+	}
+	return q
+}
+
+// Both lists are in entrance order, with the same source throughout.
+func verticalChanges(prev, next []Label) int {
+	moved := 0
+	for _, l := range next {
+		for len(prev) > 0 && prev[0].Index < l.Index {
+			prev = prev[1:]
+		}
+		if len(prev) > 0 && prev[0].Index == l.Index && prev[0].Y != l.Y {
+			moved++
+		}
+	}
+	return moved
 }

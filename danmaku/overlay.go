@@ -186,21 +186,7 @@ func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetri
 	// Most frames expire nothing. Only compact the active slice when a
 	// comment actually ends, keeping the draw order of simultaneous cues.
 	if len(d.Active) != 0 && ms >= d.nextExpiry {
-		active := d.Active[:0]
-		for i := range d.Active {
-			item := &d.Active[i]
-			if item.End > ms {
-				if len(active) == 0 || item.End < d.nextExpiry {
-					d.nextExpiry = item.End
-				}
-				d.Layouts[len(active)] = d.Layouts[i]
-				active = append(active, *item)
-			}
-		}
-		clear(d.Active[len(active):])
-		clear(d.Layouts[len(active):])
-		d.Layouts = d.Layouts[:len(active)]
-		d.Active = active
+		d.expire(ms)
 	}
 	older, moving, spare := len(d.Active), 0, 0
 	d.glyphEstimate = d.ReserveBurst(comments[d.Next:], ms)
@@ -537,4 +523,30 @@ func (d *Overlay) measureWithStart(c Cue, start *StartMetrics) (Metrics, ui.Labe
 
 func (d *Overlay) measureUncached(key MeasureKey) Metrics {
 	return Measure(key, d.Width, d.Height, d.FontSize, d.labels.Extent)
+}
+
+// Keep each surviving run in paint order. The prefix before the first
+// expired label is already in place. Copy the matching layouts with it.
+func (d *Overlay) expire(ms int64) {
+	write, first := 0, 0
+	var next int64
+	for i := 0; i <= len(d.Active); i++ {
+		if i < len(d.Active) && d.Active[i].End > ms {
+			if next == 0 || d.Active[i].End < next {
+				next = d.Active[i].End
+			}
+			continue
+		}
+		if write < first && first < i {
+			copy(d.Active[write:], d.Active[first:i])
+			copy(d.Layouts[write:], d.Layouts[first:i])
+		}
+		write += i - first
+		first = i + 1
+	}
+	clear(d.Active[write:])
+	clear(d.Layouts[write:])
+	d.Active = d.Active[:write]
+	d.Layouts = d.Layouts[:write]
+	d.nextExpiry = next
 }

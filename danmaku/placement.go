@@ -1,6 +1,9 @@
 package danmaku
 
-import "slices"
+import (
+	"slices"
+	"time"
+)
 
 // A slot belongs to an index in the current, filtered entrance order.
 // A fixed caption may be positioned ahead of its turn to paint.
@@ -233,11 +236,14 @@ func (d *Overlay) reservationMeasure(c Cue, start *StartMetrics) Metrics {
 	if m, ok := d.Prewarm.Prepared[key]; ok {
 		return m
 	}
-	// Required geometry gets this frame's lookahead allowance. Do not
-	// start an additional speculative pass. Cache the numeric result so
-	// repeated text and the eventual entrance do not measure it again.
+	// Preserve the ordinary reservation priority. In fast, dense
+	// playback, let lookahead use only the remaining time and slots.
 	if c.Start > d.Last {
-		d.Prewarm.Frame = d.Prewarm.drawFrame
+		if d.denseFastVideo(d.video.cues, d.Last) {
+			defer d.Prewarm.chargeReservation(time.Now())
+		} else {
+			d.Prewarm.Frame = d.Prewarm.drawFrame
+		}
 	}
 	m, _ := d.measureWithStart(c, start)
 	return m

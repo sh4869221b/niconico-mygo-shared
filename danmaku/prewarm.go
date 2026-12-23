@@ -12,22 +12,32 @@ const (
 	PreparedLimit    = 96
 	ScanLimit        = 128
 	measureBudget    = 350 * time.Microsecond
+	maxVideoMeasures = 16
+	maxVideoPrepared = 512
+	maxVideoScan     = 1024
 )
 
 // Prepared dimensions are kept separate from the normal cache until the
 // corresponding text is drawn. They are owned by the window's UI thread.
 type Lookahead struct {
-	drawFrame time.Time
-	scanned   int // first cue whose dimensions may still be missing
-	Scale     float32
-	Frame     time.Time
-	Revision  uint64
-	Prepared  map[MeasureKey]Metrics
+	drawFrame     time.Time
+	reservedFrame time.Time
+	reserved      time.Duration
+	reservedCount int
+	scanned       int // first cue whose dimensions may still be missing
+	batch         *StartMetrics
+	quota         int
+	Scale         float32
+	Frame         time.Time
+	Revision      uint64
+	Prepared      map[MeasureKey]Metrics
 }
 
 func (p *Lookahead) Reset() {
 	clear(p.Prepared)
 	p.scanned = 0
+	p.batch = nil
+	p.quota = 0
 	p.Revision++
 }
 
@@ -52,11 +62,14 @@ func (d *Overlay) PrepareFrame(r ui.Rect, scale float32, cues []Cue, ms int64, f
 		p.Reset()
 		return
 	}
-	next := max(d.Next, p.scanned)
-	if next >= len(cues) || next >= d.Next+ScanLimit || len(p.Prepared) >= PreparedLimit || cues[next].Start-ms > LookaheadMS {
+	if d.Next >= len(cues) || cues[d.Next].Start-ms > d.lookaheadMS() {
 		return
 	}
-	deadline := time.Now().Add(measureBudget)
+	began := time.Now()
+	if p.reservedFrame == frame {
+		began = began.Add(-p.reserved)
+	}
+	deadline := began.Add(measureBudget)
 	d.PrepareUpcoming(cues, ms, func() bool { return time.Now().Before(deadline) }, start)
 }
 
@@ -67,21 +80,34 @@ func (d *Overlay) PrepareUpcoming(cues []Cue, ms int64, withinBudget func() bool
 		return
 	}
 	p := &d.Prewarm
+	if p.batch != start {
+		// Start measurements belong to a cancelable batch. Its entries
+		// may have allowed us to skip an otherwise uncached prefix.
+		p.batch, p.scanned = start, d.Next
+	}
 	p.scanned = max(d.Next, p.scanned)
-	for i, added := p.scanned, 0; i < min(len(cues), d.Next+ScanLimit) &&
-		added < MeasuresPerFrame && len(p.Prepared) < PreparedLimit; i++ {
+	window := d.lookaheadMS()
+	limit, end, quota := PreparedLimit, d.Next+ScanLimit, MeasuresPerFrame
+	dense := d.denseFastVideo(cues, ms)
+	if dense {
+		// Bound the work per pass, allowing progress past a long
+		// sequence of identical or already measured text.
+		limit, end, quota = maxVideoPrepared, p.scanned+maxVideoScan, max(MeasuresPerFrame, p.quota)
+		if p.reservedFrame == p.drawFrame {
+			quota = min(quota, maxVideoMeasures-p.reservedCount)
+		}
+	}
+	added := 0
+	for i := p.scanned; i < min(len(cues), end) &&
+		added < quota && len(p.Prepared) < limit; i++ {
 		cue := cues[i]
-		if cue.Start <= ms || cue.Start-ms > LookaheadMS || !withinBudget() {
+		if cue.Start <= ms || cue.Start-ms > window || !withinBudget() {
 			break
 		}
 		key := cue.MeasureKey()
-		// Start metrics can be canceled before promotion. Only advance
-		// past a contiguous prefix owned by the two viewport caches.
+		p.scanned = i + 1
 		if _, ok := d.startMeasure(start, cue, key); ok {
 			continue
-		}
-		if i == p.scanned {
-			p.scanned = i + 1
 		}
 		if _, ok := d.CachedMeasure(key); ok {
 			continue
@@ -96,6 +122,12 @@ func (d *Overlay) PrepareUpcoming(cues []Cue, ms int64, withinBudget func() bool
 		// measurement may start, and the count cap bounds each pass.
 		p.Prepared[key] = d.measureUncached(key)
 		added++
+	}
+	// Only expand after a full quota of distinct, missing keys fit.
+	// A slow shape or a sparse interval restores the ordinary ceiling.
+	p.quota = MeasuresPerFrame
+	if dense && quota > 0 && added == quota && withinBudget() {
+		p.quota = min(maxVideoMeasures, quota*2)
 	}
 }
 
@@ -123,4 +155,31 @@ func (d *Overlay) startMeasure(start *StartMetrics, cue Cue, key MeasureKey) (Me
 		return Metrics{}, false
 	}
 	return m, ok
+}
+
+// Preserve the direct Draw and 1x window. At higher rates keep roughly
+// the same wall-clock lead without changing the frame request cadence.
+func (d *Overlay) lookaheadMS() int64 {
+	if rate := d.video.rate; rate > 1 {
+		return int64(min(3, rate) * LookaheadMS)
+	}
+	return LookaheadMS
+}
+
+// A long lead alone does not imply pressure. Require at least 129
+// upcoming cues within one media second of each other.
+func (d *Overlay) denseFastVideo(cues []Cue, ms int64) bool {
+	return d.video.running && d.video.rate > 1 && d.Next+ScanLimit < len(cues) &&
+		cues[d.Next+ScanLimit].Start-ms <= d.lookaheadMS() &&
+		cues[d.Next+ScanLimit].Start-cues[d.Next].Start <= 1000
+}
+
+// Charge required fixed-caption geometry against the same 350µs
+// allowance. Painting the other labels is not measurement time.
+func (p *Lookahead) chargeReservation(began time.Time) {
+	if p.reservedFrame != p.drawFrame {
+		p.reservedFrame, p.reserved, p.reservedCount = p.drawFrame, 0, 0
+	}
+	p.reserved += time.Since(began)
+	p.reservedCount++
 }

@@ -2,6 +2,8 @@ package danmaku
 
 import (
 	"fmt"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -341,6 +343,155 @@ func BenchmarkScrollingRedraw(b *testing.B) {
 				glyphs += int64(len(rec.Frame(time.Duration(i) * time.Second / 60).Glyphs))
 			}
 			b.ReportMetric(float64(glyphs)/float64(b.N), "glyphs/op")
+		})
+	}
+}
+
+// One operation is a replay. Only Recorder.Frame is timed. Recorder does
+// a full view build and paints the scene, without a decoder, GPU or present.
+type replayCase struct {
+	name                         string
+	total, live, hz, rate, width int
+}
+
+var replayCases = []replayCase{
+	{"short", 1000, 50, 30, 1, 1920},
+	{"long", 5000, 250, 60, 2, 1920},
+	{"repeat", 15000, 1000, 120, 2, 1920},
+	{"mixed", 15000, 1000, 60, 2, 1920},
+	{"art", 5000, 250, 200, 3, 3840},
+	{"gap", 1000, 96, 30, 2, 1920},
+	{"wave", 5000, 500, 60, 2, 1920},
+	{"pause", 1000, 50, 60, 2, 1920},
+	{"seek", 15000, 1000, 60, 2, 1920},
+	{"resize", 5000, 250, 60, 2, 3840},
+}
+
+func (tc replayCase) stream() []Cue {
+	cs := make([]Cue, tc.total)
+	for i := range cs {
+		at := int64(i) * ScrollLifetime / int64(tc.live)
+		pos := Scroll
+		if tc.name == "mixed" && i%10 < 2 {
+			pos = []Position{Top, Bottom}[i%10]
+		}
+		if tc.name == "wave" || tc.name == "gap" {
+			at = 6000 + int64(i/tc.live)*5000
+		}
+		c := movieCue(pos, at)
+		c.Row = uint16(i)
+		c.Body = fmt.Sprintf("弾幕%05d", i)
+		switch tc.name {
+		case "long", "gap":
+			c.Body += strings.Repeat("流れるコメント", 10)
+		case "repeat":
+			c.Body = "わこつ"
+		case "art":
+			c.Body += "　　★　　★\n　　╰──╯"
+		}
+		cs[i] = c
+	}
+	return cs
+}
+
+func BenchmarkContinuous(b *testing.B) {
+	for _, tc := range replayCases {
+		b.Run(tc.name, func(b *testing.B) {
+			cs := tc.stream()
+			const frames = 180
+			var samples []time.Duration
+			var elapsed time.Duration
+			var alloc uint64
+			var hits, miss, over int
+			var q placementQuality
+			for b.Loop() {
+				b.StopTimer()
+				r := ui.Rect{W: float32(tc.width), H: float32(tc.width) * 9 / 16}
+				var d Overlay
+				clock := testClock{rate: float64(tc.rate)}
+				rec := ui.NewRecorder(func(ctx *ui.Context) {
+					d.DrawVideo(ctx, r, cs, &clock, 0, nil)
+				}, ui.RecorderOptions{Width: tc.width, Height: int(r.H), FrameRate: float64(tc.hz)})
+				tick := time.Second / time.Duration(tc.hz)
+				base := 4 * time.Second
+				if tc.name == "wave" || tc.name == "gap" {
+					base = time.Second
+				}
+				clock.at = base
+				rec.Frame(0)
+				clock.stopped = tc.name == "pause"
+				var before, after runtime.MemStats
+				var times [frames]time.Duration
+				previous := make([]Label, 0, len(cs))
+				var moved int
+				runtime.ReadMemStats(&before)
+				b.StartTimer()
+				for i := 1; i <= frames; i++ {
+					wall := time.Duration(i) * tick
+					if !clock.stopped {
+						clock.at = base + wall*time.Duration(tc.rate)
+					}
+					switch tc.name {
+					case "resize":
+						if i%2 == 0 {
+							r.W = 3840
+						} else {
+							r.W = 1920
+						}
+					case "seek":
+						clock.at = time.Duration(4+i%11) * time.Second
+						d.RebuildActive()
+					default:
+						for j := d.Next; j < len(cs) && cs[j].Start <= clock.at.Milliseconds(); j++ {
+							key := cs[j].MeasureKey()
+							if _, ok := d.CachedMeasure(key); ok {
+								continue
+							}
+							if _, ok := d.Prewarm.Prepared[key]; ok {
+								hits++
+							} else {
+								miss++
+							}
+						}
+					}
+					previous = append(previous[:0], d.Active...)
+					start := time.Now()
+					rec.Frame(wall)
+					times[i-1] = time.Since(start)
+					moved += verticalChanges(previous, d.Active)
+				}
+				b.StopTimer()
+				runtime.ReadMemStats(&after)
+				alloc += after.TotalAlloc - before.TotalAlloc
+				for _, dt := range times {
+					elapsed += dt
+					if dt > tick {
+						over++
+					}
+				}
+				samples = append(samples, times[:]...)
+				if d.Last != clock.at.Milliseconds() || len(d.Active) == 0 {
+					b.Fatal(d.Last, len(d.Active))
+				}
+				q = qualityAt(&d, r)
+				q.moved = moved
+				rec.Close()
+				b.StartTimer()
+			}
+			slices.Sort(samples)
+			n := len(samples)
+			b.ReportMetric(float64(elapsed.Nanoseconds())/float64(n), "ns/frame")
+			b.ReportMetric(float64(samples[n-1].Nanoseconds()), "ns/max")
+			b.ReportMetric(float64(samples[n-1-n/100].Nanoseconds()), "ns/p99")
+			b.ReportMetric(float64(alloc)/float64(n), "B/frame")
+			b.ReportMetric(float64(over)/float64(b.N), "over/replay")
+			if hits+miss > 0 {
+				b.ReportMetric(100*float64(hits)/float64(hits+miss), "hit%")
+				b.ReportMetric(float64(miss)/float64(b.N), "miss/replay")
+			}
+			b.ReportMetric(q.area, "px²/last")
+			b.ReportMetric(float64(q.passes), "passes/last")
+			b.ReportMetric(float64(q.moved), "vertical/replay")
 		})
 	}
 }
