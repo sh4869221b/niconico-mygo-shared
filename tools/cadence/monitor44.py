@@ -86,7 +86,34 @@ if opening.exists() and "pp.cues=cues" in s:
     mapping["Replace"][str(opening)]=str(dest)
 s=s.replace('type point struct {','var probeTried,probeAdopted int\ntype point struct {\nTried,Adopted int;')
 s=s.replace('last.MF=video.ReportFrames;','last.Tried,last.Adopted=probeTried,probeAdopted;last.MF=video.ReportFrames;')
-if out.name in ('trace-n', 'app-n', 'ref-n'):
+if out.name in ('side-n','orig-n','prev-n','early-n'):
+    # Supply a real, temporary MP4 + yt-dlp style sibling. Keep the
+    # existing video.Open call and hand that stream into application.open.
+    import shutil
+    for kind,count in [('256',256),('4200',4200),('mix44',2500),('low44',2500)]:
+        rows=[]
+        for i in range(count):
+            cmd=[]
+            step=0
+            if kind=='mix44':step=4
+            if kind=='low44':step=80
+            if kind!='low44' and i%(10 if step else 9)<2:cmd=[['ue','shita'][i%2]]
+            rows.append(dict(body=f'弾幕 {i:04d}', vposMs=1000+i*step, commands=cmd))
+        shutil.copyfile(here/'60hd.mp4',out/(kind+'.mp4'))
+        (out/(kind+'.comments.json')).write_text(json.dumps(rows),encoding='utf8')
+    old='pp:=a.replace(stream,"temporary.mp4",false)\n pp.cues=cues'
+    assert old in s
+    s=s.replace(old,'''a.files=commentFileSource{openCommentFile,newPosterKey()}
+ a.openVideo=func(path string)(*ui.VideoPlayer,error){return stream,nil}
+ a.post=func(update func()){mygo.RunOnMain(func(){a.win.Update(update)})}
+ a.settings.values.Offline=true
+ a.volume=0
+ a.open(os.Args[1],routeStartup)
+ pp:=a.current
+ if pp==nil {panic("local open failed")}''')
+    s=s.replace('messages:=workload(os.Args[3]); cues:=makeDanmakuCues(messages)','')
+    s=s.replace('mygo.NewWindow(mygo.WindowOptions{Title:', 'a.win=mygo.NewWindow(mygo.WindowOptions{Title:')
+if out.name in ('trace-n', 'app-n', 'ref-n','side-n','orig-n','prev-n','early-n'):
     # Real header, video, status, and playback controls. Do not call
     # application.start or read user settings and login on the test PC.
     old='draw:=func(c *ui.Context){ui.Column(c).Fill().Children(func(){pp.drawVideo(c)})}'
