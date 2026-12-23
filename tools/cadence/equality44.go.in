@@ -1,0 +1,133 @@
+package danmaku
+
+import (
+	"math"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+)
+
+func TestCommandReplay(t *testing.T) {
+	cs := replayCase{name: "mixed", total: 300, live: 300}.stream()
+	for i := range cs {
+		if i%3 != 0 {
+			cs[i].Style.Position = []Position{Top, Bottom}[i%2]
+			cs[i].End = cs[i].Start + FixedLifetime
+			if i%11 == 0 {
+				cs[i].Style.RGB = 0
+			}
+		}
+	}
+	r := ui.Rect{W: 960, H: 540}
+	var d Overlay
+	var ms int64
+	opacity := float32(1)
+	rec := ui.NewRecorder(func(c *ui.Context) {
+		ui.Box(c).Fill().Opacity(opacity).Children(func() { d.Draw(c, r, cs, ms, nil) })
+	}, ui.RecorderOptions{Width: 960, Height: 540})
+	defer rec.Close()
+	defer func() { ProbeMode = 0 }()
+	var at time.Duration
+	glyphChecks := 0
+	for i, now := range []int64{1500, 1500, 1500, 1550, 1550, 1900, 3400, 3850, 4500, 1700, 1700, 1750, 1750, 1750, 1800, 1800, 1800, 1850, 1850} {
+		ms = now
+		switch i {
+		case 5:
+			r.W = 800
+		case 9:
+			d.RebuildActive()
+		case 11:
+			opacity = .6
+		case 13:
+			d.SetFontSize(22)
+		case 16:
+			cs = cs[6:]
+			d.InvalidateLayout()
+		}
+		ProbeMode = 0
+		at += time.Millisecond
+		rec.Frame(at) // populate the normal glyph atlas before comparing warm command paths
+		at += time.Millisecond
+		f := rec.Frame(at)
+		glyphs, ops := slices.Clone(f.Glyphs), slices.Clone(f.Ops)
+		pick := func() int {
+			for j := len(d.Active) - 1; j >= 0; j-- {
+				c := &d.Active[j]
+				if c.Hit(c.Bounds(r, ms), 440, 250) {
+					return int(c.Row)
+				}
+			}
+			return -1
+		}
+		selection := pick()
+		for _, mode := range []int{1, 2, 3} {
+			ProbeMode = mode
+			at += time.Millisecond
+			after := rec.Frame(at)
+			if !reflect.DeepEqual(ops, after.Ops) || len(after.Glyphs) != len(glyphs) || selection != pick() {
+				t.Fatal(i, mode, len(glyphs), len(after.Glyphs), len(ops), len(after.Ops), selection, pick())
+			}
+			for j, g := range after.Glyphs {
+				m := g.Probe
+				if m[3] == -1 {
+					anchor := float32(math.Round(float64(m[0] - m[1]*(float32(ms)-m[2]))))
+					pixel := float32(math.Round(float64(g.X)))
+					if (pixel-anchor)+anchor != pixel {
+						t.Fatal("position", i, j)
+					}
+					glyphChecks++
+					g.Probe = [4]float32{}
+				}
+				if glyphs[j] != g {
+					t.Fatal("glyph order or color", i, j, mode, glyphs[j], g)
+				}
+			}
+		}
+	}
+	t.Logf("fixed=%d differences=%d anchors=%d", ui.ProbeFixed, ui.ProbeBad, glyphChecks)
+	if ui.ProbeFixed == 0 || ui.ProbeBad != 0 || glyphChecks == 0 {
+		t.Fatal("probe not exercised")
+	}
+}
+
+func BenchmarkFixedReplay(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		every int
+	}{{"fixed", 1}, {"mixed", 5}, {"scroll", 0}} {
+		cs := replayCase{name: "short", total: 500, live: 500}.stream()
+		for i := range cs {
+			cs[i].Start, cs[i].End = 0, 4000
+			if tc.every > 0 && i%tc.every == 0 {
+				cs[i].Style.Position = Top
+				cs[i].End = 3000
+			}
+		}
+		for _, mode := range []int{0, 1} {
+			b.Run(tc.name+[]string{"/base", "/replay"}[mode], func(b *testing.B) {
+				ProbeMode = mode
+				defer func() { ProbeMode = 0 }()
+				r := ui.Rect{W: 960, H: 540}
+				var d Overlay
+				ms := int64(1000)
+				rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, r, cs, ms, nil) }, ui.RecorderOptions{Width: 960, Height: 540})
+				defer rec.Close()
+				rec.Frame(0)
+				rec.Frame(time.Second / 60)
+				b.ReportAllocs()
+				i := 2
+				for b.Loop() {
+					ms = int64(1000 + i*10)
+					rec.Frame(time.Duration(i) * time.Second / 60)
+					i++
+					if ms >= 2990 {
+						b.Fatal("use -benchtime=120x")
+					}
+				}
+			})
+		}
+	}
+}

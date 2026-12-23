@@ -28,7 +28,8 @@ if (root/'danmaku/burst_windows.go').exists():
     body=(root/'danmaku/burst_windows.go').read_text(encoding='utf-8')
     signature=next(s for s in body.splitlines() if ' primeBatch(' in s)
     patch('danmaku/burst_windows.go',[('package danmaku','package danmaku\nimport "time"'),timed(signature,'Stage[1]')])
-patch('danmaku/placement.go',[('import "slices"','import ("slices";"time")'),timed('func (p *placement) place(cues []Cue, i, end int, m Metrics, width, height float32) Box {','Stage[3]')])
+imports=[] if '"time"' in (root/'danmaku/placement.go').read_text() else [('import "slices"','import ("slices";"time")')]
+patch('danmaku/placement.go',imports+[timed('func (p *placement) place(cues []Cue, i, end int, m Metrics, width, height float32) Box {','Stage[3]')])
 patch('mygo/internal/scene/atlas.go',[('import (','import (\n"time"'),('old, stride := a.Pix, a.W*a.BPP','AtlasTrace[0]++;defer func(t time.Time){AtlasTrace[1]+=time.Since(t).Nanoseconds()}(time.Now());old, stride := a.Pix, a.W*a.BPP'),('func (a *Atlas) Put(x, y, w, h int, src []byte, stride int) {','func (a *Atlas) Put(x, y, w, h int, src []byte, stride int) { AtlasTrace[2]++;AtlasTrace[3]+=int64(w*h*a.BPP)')],'\nvar AtlasTrace [4]int64\n')
 patch('mygo/internal/text/raster.go',[('import (','import (\n"time"')]+[timed(signature,'RasterTrace') for signature in ['func (s *System) rasterize(key glyphKey, scale, dx float32) GlyphImage {','func (s *System) rasterizeStroke(key glyphKey, scale, dx, width float32) GlyphImage {']],'\nvar RasterTrace int64\n')
 patch('mygo/internal/gpu/d3d11/d3d11.go',[timed('func (r *Renderer) syncAtlas(t *texture, a, previous *scene.Atlas, format uint32) error {','UploadTrace')],'\nvar UploadTrace int64\n')

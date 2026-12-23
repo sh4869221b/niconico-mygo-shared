@@ -13,9 +13,9 @@ last_check=0
 def guard():
     global last_check
     if idle()<180:raise SystemExit('Stop: input activity')
-    if time.monotonic()-last_check>12:
+    if time.monotonic()-last_check>1:
         s=subprocess.check_output(['tasklist','/fo','csv','/nh'],creationflags=subprocess.CREATE_NO_WINDOW).lower()
-        if any(name in s for name in (b'niconeon',b'niconicodesktop',b'shift.exe',b'shift-',b'probe40.exe')):raise SystemExit('Stop: concurrent application')
+        if any(name in s for name in (b'niconeon',b'niconicodesktop',b'shift.exe',b'shift-',b'probe40.exe',b'yakuori',b'ffmpeg.exe',b'presentmon.exe',b'mygo.exe',b'"go.exe"',b'"compile.exe"',b'"bench.exe"')):raise SystemExit('Stop: concurrent application')
         last_check=time.monotonic()
 def q(xs,p=.5):
     if not xs:return None
@@ -62,11 +62,22 @@ def sample(build,app,kind,width,rate,mode):
             except subprocess.TimeoutExpired:
                 if idle()<180 or time.monotonic()-start>40:
                     p.kill();p.communicate();raise SystemExit('User active or timeout')
+    if idle()<180:raise SystemExit('Stop: input during playback')
     if p.returncode or not out:raise RuntimeError((p.returncode,err[:500]))
     if mode=='profile':return {}
     data=json.loads(out)
     if mode=='record':return data
     s=stats(data)
+    frames=[x for x in data["frames"] if x['Submit'] and not x['CountHR'] and x['Last']]
+    live=[x for x in frames if x['Stage']==1 and 1100e6<=x['Media']<3800e6]
+    s['probe']=[v-u for u,v in zip(live[0]['Probe'],live[-1]['Probe'])]
+    s['probeTotal']=frames[-1]['Probe']
+    s['attempts']=frames[-1]['Tried']
+    s['adopted']=frames[-1]['Adopted']
+    s['video']=next((round(x['Submit']/1e6,3) for x in frames if x['PTS']>0),None)
+    s['fullWork']=dist([(x['Built']-x['Start'])/1e6 for x in live])
+    if s['probeTotal'][1]:raise RuntimeError('glyph verification failed')
+
     if s['end']!=5 or s['peak']==0 and kind!='off' or s['hz']<59 or s['hz']>61:raise RuntimeError(str(s))
     return s
 if __name__=='__main__':

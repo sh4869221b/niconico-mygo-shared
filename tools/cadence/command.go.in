@@ -1,0 +1,58 @@
+
+// Experimental only. Preserve individual label order and the existing
+// clip instead of drawing an independent layer of captions over moving text.
+type probeStamp struct {
+ held LabelLayout
+ box,clip Rect
+ font Font
+ color Color
+ stroke TextStroke
+ text string
+ scale,opacity float32
+ opaque bool
+ atlases [2]*scene.Atlas
+ versions [2]uint64
+}
+type probeCopy struct{stamp probeStamp; glyphs []scene.Glyph}
+var probeRows=map[uint16]probeCopy{}
+var ProbeFixed,ProbeBad,ProbeMoving int64
+func (l *LabelPainter) ProbeDraw(mode int,row uint16,h *LabelLayout,box Rect,body string,font Font,color Color,stroke TextStroke,center bool, start,end,ms int64,width,view,origin float32){
+ p:=l.p
+ s:=p.s
+ begin:=len(s.Glyphs)
+ if mode==3 && !center {
+  l.Draw(h,box,body,font,color,stroke,center)
+  // Keep the rasterizer, clipping and CPU hit geometry authoritative.
+  // The VS receives an anchor, velocity and the actual media sample.
+  s.ProbeMS=float32(ms)
+  for i:=begin;i<len(s.Glyphs);i++{
+   s.Glyphs[i].Probe=[4]float32{(origin+view)*p.scale,(view+width)*p.scale/float32(end-start),float32(start),-1}
+   ProbeMoving++
+  }
+  return
+ }
+ if !center || (mode!=1 && mode!=2) || p.transform.Set || p.inline!=nil || s.MaskAtlas==nil || s.ColorAtlas==nil {
+  l.Draw(h,box,body,font,color,stroke,center)
+  return
+ }
+ stamp:=probeStamp{*h,box,p.clip,font,color,stroke,body,p.scale,p.opacity,p.covered(intersect(box,p.clip)),[2]*scene.Atlas{s.MaskAtlas,s.ColorAtlas},[2]uint64{s.MaskAtlas.Version(),s.ColorAtlas.Version()}}
+ prior,ok:=probeRows[row]
+ hit:=ok&&prior.stamp==stamp&&stamp.held.gen==p.rt.gen
+ if hit && mode==1{
+  s.Glyphs=append(s.Glyphs,prior.glyphs...)
+  end:=int32(len(s.Glyphs))
+  if n:=len(s.Ops);n>0&&l.last==n&&s.Ops[n-1].End==int32(begin){s.Ops[n-1].End=end}else{p.add(scene.Op{Kind:scene.OpGlyphs,Start:int32(begin),End:end});l.last=len(s.Ops)}
+  ProbeFixed++
+  return
+ }
+ l.Draw(h,box,body,font,color,stroke,center)
+ if hit && mode==2 {
+  ProbeFixed++
+  if !slices.Equal(prior.glyphs,s.Glyphs[begin:]){ProbeBad++}
+ }
+ if len(s.Glyphs)>begin && len(s.Ops)>0 && l.last==len(s.Ops) && s.Ops[l.last-1].End==int32(len(s.Glyphs)){
+  stamp.held=*h
+  stamp.versions=[2]uint64{s.MaskAtlas.Version(),s.ColorAtlas.Version()}
+  probeRows[row]=probeCopy{stamp,append(prior.glyphs[:0],s.Glyphs[begin:]...)}
+ } else {delete(probeRows,row)}
+}
