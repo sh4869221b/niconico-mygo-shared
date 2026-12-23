@@ -75,6 +75,12 @@ if opening.exists() and "pp.cues=cues" in s:
     code=opening.read_text(encoding='utf8')
     assert 'd.opening = w' in code and 'w.batch = &danmaku.StartMetrics' in code
     code=code.replace('d.opening = w','probeTried++;d.opening = w').replace('w.batch = &danmaku.StartMetrics','probeAdopted+=n;w.batch = &danmaku.StartMetrics')
+    if out.name == 'trace-n':
+        code=code.replace('probeTried++;', 'probeTried++;println("try",time.Now().UnixMilli(),v.width,v.height,v.scale,v.font);')
+        code=code.replace('if extent == nil {','println("factory",time.Now().UnixMilli(),extent!=nil);if extent == nil {')
+        code=code.replace('w.measure(cues, extent, deadline)','w.measure(cues, extent, deadline);println("done",time.Now().UnixMilli(),len(w.ready),w.canceled.Load())')
+        code=code.replace('if w.view != v ||','println("take",time.Now().UnixMilli(),v.width,v.height,v.scale,v.font,len(w.ready),d.Last);if w.view != v ||')
+        code=code.replace('d.opening = nil','println("drop",time.Now().UnixMilli(),len(w.ready));d.opening = nil')
     dest=out/opening.name
     dest.write_text(code,encoding="utf8")
     mapping["Replace"][str(opening)]=str(dest)
