@@ -92,5 +92,9 @@ if out.name in ('trace-n', 'app-n', 'ref-n'):
     old='draw:=func(c *ui.Context){ui.Column(c).Fill().Children(func(){pp.drawVideo(c)})}'
     assert old in s
     s=s.replace(old,'a.settings.values.Offline=true; a.volume=0; draw:=a.draw')
+    # Keep the player width fixed. For the taller trial the 16:9
+    # picture fits with and without the transport controls.
+    assert 'Width:width,Height:width*9/16,' in s
+    s=s.replace('Width:width,Height:width*9/16,','Width:width,Height:map[bool]int{false:width*9/16,true:720}[os.Getenv("OPEN_TALL")=="1"],')
 p.write_text(s,encoding='utf8')
 (out/'overlay.json').write_text(json.dumps(mapping))
