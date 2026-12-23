@@ -293,3 +293,66 @@ func TestLookaheadMediaWindow(t *testing.T) {
 		rec.Close()
 	}
 }
+
+func TestFastVideoPrewarmCapsAndCancellation(t *testing.T) {
+	cs := replayCase{name: "wave", total: 1500, live: 1500}.stream()
+	d := Overlay{Width: 640, Height: 360, Last: 1200}
+	d.video = videoFrames{running: true, rate: 2}
+	allow := func() bool { return true }
+	for i, want := range []int{4, 12, 28} {
+		d.PrepareUpcoming(cs, d.Last, allow, nil)
+		if len(d.Prewarm.Prepared) != want {
+			t.Fatal(i, len(d.Prewarm.Prepared))
+		}
+	}
+	for range 40 {
+		d.PrepareUpcoming(cs, d.Last, allow, nil)
+	}
+	if len(d.Prewarm.Prepared) != maxVideoPrepared {
+		t.Fatal(len(d.Prewarm.Prepared))
+	}
+	d.Prewarm.Reset()
+	key := cs[0].MeasureKey()
+	for i := 1; i < 1200; i++ {
+		cs[i].Body = cs[0].Body
+	}
+	start := &StartMetrics{ThroughMS: 6000, Entries: map[MeasureKey]Metrics{key: {}}}
+	for range 15 {
+		left := 90
+		d.PrepareUpcoming(cs, d.Last, func() bool { left--; return left >= 0 }, start)
+	}
+	if _, ok := d.Prewarm.Prepared[cs[1200].MeasureKey()]; !ok {
+		t.Fatal("stalled on duplicate prefix")
+	}
+	if _, ok := d.Prewarm.Prepared[key]; ok {
+		t.Fatal("duplicated batch")
+	}
+	d.PrepareUpcoming(cs, d.Last, allow, nil)
+	if _, ok := d.Prewarm.Prepared[key]; !ok {
+		t.Fatal("ignored canceled batch")
+	}
+	d.Prewarm.Reset()
+	d.PrepareUpcoming(cs, d.Last, func() bool { return false }, nil)
+	if len(d.Prewarm.Prepared) != 0 || d.Prewarm.scanned != 0 {
+		t.Fatal("exceeded budget")
+	}
+}
+
+func TestReservationSharesFastVideoBudget(t *testing.T) {
+	cs := replayCase{name: "wave", total: 500, live: 500}.stream()
+	d := Overlay{Width: 640, Height: 360, Last: 1200}
+	d.video = videoFrames{running: true, rate: 2}
+	r := ui.Rect{W: d.Width, H: d.Height}
+	now := time.Now()
+	p := &d.Prewarm
+	p.reservedFrame, p.drawFrame, p.reserved = now, now, measureBudget
+	d.PrepareFrame(r, 0, cs, d.Last, now, p.Revision, nil)
+	if len(p.Prepared) != 0 {
+		t.Fatal("spent the reservation budget twice")
+	}
+	p.quota, p.reservedCount = maxVideoMeasures, 4
+	d.PrepareUpcoming(cs, d.Last, func() bool { return true }, nil)
+	if len(p.Prepared) != 12 {
+		t.Fatal(len(p.Prepared))
+	}
+}
