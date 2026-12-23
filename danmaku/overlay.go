@@ -68,6 +68,7 @@ type Overlay struct {
 	video         videoFrames
 	drawVideo     func(*ui.Painter, ui.Rect)
 	held          []ui.LabelLayout // cleared after each rebuild
+	heldRows      []uint32         // original row to packed layout slot plus one
 	// A DPI transition can precede the resize notification. Preserve the
 	// current positions until geometry changes, then discard the old dimensions.
 	metricsScaleChanged bool
@@ -152,7 +153,7 @@ func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetri
 		}
 		d.metricsScaleChanged = false
 	}
-	var held []ui.LabelLayout
+	var slots []uint32
 	restart := resized || len(d.placement.boxes) != len(comments) ||
 		d.placement.outside(ms) || ms-d.Last >= ScrollLifetime
 	if restart || d.LayoutDirty || ms < d.Last {
@@ -161,10 +162,8 @@ func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetri
 		restart = restart || !d.resumeAt(comments, ms, start)
 	}
 	if restart {
-		// Smaller bursts usually fit in the shared text cache. Avoid a
-		// separate row index for ordinary seeks and font changes.
-		if d.Height == r.H && len(d.Active) >= 1024 {
-			held = d.liveLayouts(ms)
+		if d.Height == r.H && len(d.Active) >= 512 {
+			slots = d.liveLayouts(ms)
 		}
 		d.Width, d.Height = r.W, r.H
 		d.Next = d.placement.restart(comments, ms, resized)
@@ -215,8 +214,8 @@ func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetri
 			d.Active = append(d.Active, Label{
 				Box: box, Body: c.Body, FontSize: m.FontSize, Style: c.Style, Index: d.Next - 1,
 			})
-			if int(c.Row) < len(held) && layout == (ui.LabelLayout{}) {
-				layout = held[c.Row]
+			if int(c.Row) < len(slots) && slots[c.Row] != 0 && layout == (ui.LabelLayout{}) {
+				layout = d.held[slots[c.Row]-1]
 			}
 			d.Layouts = append(d.Layouts, layout)
 			if c.Style.Position == Scroll {
@@ -259,7 +258,10 @@ func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetri
 		d.reserveScrolling = true
 	}
 	d.glyphEstimate = max(d.glyphEstimate, previousBurst)
-	clear(held)
+	if slots != nil {
+		clear(d.held)
+		clear(slots)
+	}
 }
 
 // Inside the same placement interval a short forward seek can use
@@ -301,26 +303,36 @@ func (d *Overlay) resumeAt(cues []Cue, ms int64, start *StartMetrics) bool {
 // Shared text cache eviction can otherwise reshape a whole large burst
 // on a small seek. Carry only the layouts still alive at ms
 // into this rebuild. Placement is independent of these shaped layouts.
-func (d *Overlay) liveLayouts(ms int64) []ui.LabelLayout {
-	maxRow := -1
+func (d *Overlay) liveLayouts(ms int64) []uint32 {
+	if ms-d.Last >= ScrollLifetime || d.Last-ms >= ScrollLifetime {
+		return nil
+	}
+	maxRow, live, textBytes := -1, 0, 0
 	for i := range d.Active {
 		c := &d.Active[i]
 		if c.Start <= ms && ms < c.End && d.Layouts[i] != (ui.LabelLayout{}) {
 			maxRow = max(maxRow, int(c.Row))
+			live++
+			textBytes += len(c.Body)
 		}
 	}
-	if maxRow < 0 {
+	// Short labels in smaller bursts normally fit the text cache.
+	// A thousand long labels can evict one another before a refilter.
+	if live == 0 || live < 1024 && textBytes < 64<<10 {
 		return nil
 	}
-	d.held = slices.Grow(d.held[:0], maxRow+1)[:maxRow+1]
-	held := d.held
+	// Row can be near the end of a long movie even for the first
+	// survivor. Keep pointers only for the surviving layouts.
+	d.heldRows = slices.Grow(d.heldRows[:0], maxRow+1)[:maxRow+1]
+	d.held = slices.Grow(d.held[:0], live)
 	for i := range d.Active {
 		c := &d.Active[i]
-		if c.Start <= ms && ms < c.End && int(c.Row) < len(held) {
-			held[c.Row] = d.Layouts[i]
+		if c.Start <= ms && ms < c.End && d.Layouts[i] != (ui.LabelLayout{}) {
+			d.held = append(d.held, d.Layouts[i])
+			d.heldRows[c.Row] = uint32(len(d.held))
 		}
 	}
-	return held
+	return d.heldRows
 }
 
 // Bound the expanded hint by the previous maximum for 15,000 rows.
