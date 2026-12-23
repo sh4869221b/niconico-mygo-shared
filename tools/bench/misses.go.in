@@ -1,0 +1,47 @@
+package danmaku
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+// Same process, same sequence, ABBA/BAAB order. Both overlays retain
+// warm numeric geometry. Control drops the checkpoint index before lookup.
+func TestAlternatingMisses(t *testing.T) {
+	cs, r, m := checkpointStream()
+	cuts := placementCuts(cs)
+	var d [2]Overlay
+	var samples [2][]time.Duration
+	for i := range d {
+		d[i].Width, d[i].Height, d[i].Measures = r.W, r.H, m
+		for _, cut := range cuts[:4] {
+			d[i].advance(r, cs, cut-1, nil)
+		}
+	}
+	for i := range 300 {
+		at := cuts[6+i%8] - 1000
+		for j := range 2 {
+			k := (i + j) % 2
+			if k == 0 {
+				d[k].checkpoints = checkpoints{}
+			}
+			d[k].RebuildActive()
+			start := time.Now()
+			d[k].advance(r, cs, at, nil)
+			d[k].advance(r, cs, at+33, nil)
+			samples[k] = append(samples[k], time.Since(start))
+		}
+		if !slices.Equal(d[0].Active, d[1].Active) {
+			t.Fatal(at)
+		}
+	}
+	for k, s := range samples {
+		var sum time.Duration
+		for _, dt := range s {
+			sum += dt
+		}
+		slices.Sort(s)
+		t.Logf("cached=%d mean=%v p50=%v p95=%v p99=%v max=%v", k, sum/300, s[149], s[284], s[296], s[299])
+	}
+}
