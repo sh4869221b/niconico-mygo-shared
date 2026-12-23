@@ -59,6 +59,7 @@ type Overlay struct {
 	nextExpiry    int64
 	Next          int
 	placement     placement
+	checkpoints   checkpoints
 	glyphEstimate int
 	Active        []Label
 	Layouts       []ui.LabelLayout // same order and lifetime as Active
@@ -86,6 +87,7 @@ func (d *Overlay) InvalidateLayout() {
 // Refilter discards placement, including priority reservations, but keeps
 // live layouts indexed by their original row in the same source video.
 func (d *Overlay) Refilter() {
+	d.checkpoints = checkpoints{}
 	// The numeric slots contain no text or layouts. Reuse their storage
 	// but force restart to clear and reindex even a same-length filter.
 	d.placement.resetMoving()
@@ -139,6 +141,7 @@ func (d *Overlay) bind(ctx *ui.Context, r ui.Rect) bool {
 	d.Prewarm.drawFrame = ctx.Now()
 	if d.Prewarm.SetScale(ctx.RenderScale()) {
 		d.metricsScaleChanged = true
+		d.checkpoints = checkpoints{}
 	}
 	return true
 }
@@ -165,8 +168,17 @@ func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetri
 		if d.Height == r.H && len(d.Active) >= 512 {
 			slots = d.liveLayouts(ms)
 		}
+		newInterval := d.placement.outside(ms)
+		if resized || len(d.placement.boxes) != len(comments) {
+			d.checkpoints = checkpoints{}
+		} else if newInterval && !d.metricsScaleChanged {
+			d.checkpoints.save(&d.placement, comments, d.Next)
+		}
 		d.Width, d.Height = r.W, r.H
 		d.Next = d.placement.restart(comments, ms, resized)
+		if newInterval && d.checkpoints.restore(&d.placement) {
+			d.Next = max(d.Next, firstEntrance(comments, ms-ScrollLifetime+1))
+		}
 		clear(d.Active)
 		clear(d.Layouts)
 		d.Layouts = d.Layouts[:0]
