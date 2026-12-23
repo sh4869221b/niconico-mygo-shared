@@ -1,0 +1,144 @@
+package danmaku
+
+import (
+	"fmt"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	"testing"
+	"time"
+	"unsafe"
+)
+
+func BenchmarkKeys(b *testing.B) {
+	type idKey struct {
+		id    uint16
+		fixed bool
+		size  float32
+	}
+	for _, kind := range []string{"repeat", "long"} {
+		cs := replayCase{name: kind, total: 15000, live: 500}.stream()
+		for _, passes := range []int{1, 2, 4} {
+			for _, mode := range []string{"body", "ids"} {
+				b.Run(fmt.Sprint(kind, "/", passes, "/", mode), func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						ids := map[string]uint16{}
+						var keys []idKey
+						if mode == "ids" {
+							keys = make([]idKey, len(cs))
+							for i, c := range cs {
+								id, ok := ids[c.Body]
+								if !ok {
+									id = uint16(len(ids))
+									ids[c.Body] = id
+								}
+								keys[i] = idKey{id, c.Style.Position != Scroll, c.Style.Size}
+							}
+						}
+						direct := map[MeasureKey]Metrics{}
+						byID := map[idKey]Metrics{}
+						hit := 0
+						for range passes {
+							for i, c := range cs {
+								if mode == "ids" {
+									if _, ok := byID[keys[i]]; !ok {
+										byID[keys[i]] = Metrics{FitWidth: 1920}
+									} else {
+										hit++
+									}
+								} else {
+									key := c.MeasureKey()
+									if _, ok := direct[key]; !ok {
+										direct[key] = Metrics{FitWidth: 1920}
+									} else {
+										hit++
+									}
+								}
+							}
+						}
+						if hit+len(direct)+len(byID) != passes*len(cs) {
+							b.Fatal(hit)
+						}
+					}
+				})
+			}
+		}
+	}
+
+}
+func BenchmarkProbe(b *testing.B) {
+	for _, kind := range []string{"repeat", "short", "long"} {
+		for _, n := range []int{1000, 2048} {
+			cs := replayCase{name: kind, total: n, live: n}.stream()
+			for i := range cs {
+				cs[i].Start, cs[i].End = 0, 4000
+			}
+			b.Run(fmt.Sprint(kind, "/", n), func(b *testing.B) {
+				for b.Loop() {
+					var d Overlay
+					rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, ui.Rect{W: 1920, H: 1080}, cs, 1500, nil) }, ui.RecorderOptions{Width: 1920, Height: 1080})
+					rec.Frame(0)
+					cold, _, _ := rec.ProbeStats()
+					for i := 1; i <= 10; i++ {
+						rec.Frame(time.Duration(i) * time.Millisecond)
+					}
+					steady, _, _ := rec.ProbeStats()
+					d.Refilter()
+					rec.Frame(11 * time.Millisecond)
+					seek, count, bytes := rec.ProbeStats()
+					b.ReportMetric(float64(cold), "cold")
+					b.ReportMetric(float64(steady-cold), "steady")
+					b.ReportMetric(float64(seek-steady), "reshape")
+					b.ReportMetric(float64(count), "cached")
+					b.ReportMetric(float64(bytes), "cache-B")
+					rec.Close()
+				}
+			})
+		}
+	}
+}
+
+func BenchmarkReuse(b *testing.B) {
+	for _, n := range []int{50, 1023, 1024, 1025} {
+		for _, kind := range []string{"near", "far", "sparse", "late", "refilter"} {
+			cs := replayCase{name: "short", total: n * 2, live: n}.stream()
+			for i := range cs {
+				cs[i].Start = int64(i/n) * 10000
+				cs[i].End = cs[i].Start + 4000
+				if kind == "sparse" {
+					cs[i].Row = uint16(i * 7)
+				}
+				if kind == "late" {
+					cs[i].Row = uint16(12000 + i)
+				}
+			}
+			b.Run(fmt.Sprint(kind, "/", n), func(b *testing.B) {
+				var d Overlay
+				ms := int64(1600)
+				rec := ui.NewRecorder(func(c *ui.Context) { d.Draw(c, ui.Rect{W: 960, H: 540}, cs, ms, nil) }, ui.RecorderOptions{Width: 960, Height: 540})
+				defer rec.Close()
+				rec.Frame(0)
+				b.ReportAllocs()
+				i := 0
+				cold, _, _ := rec.ProbeStats()
+				for b.Loop() {
+					i++
+					ms = 1600
+					if i%2 == 1 {
+						ms = 1400
+						if kind == "far" {
+							ms = 11600
+						}
+					}
+					d.RebuildActive()
+					if kind == "late" || kind == "sparse" || kind == "refilter" {
+						d.Refilter()
+					}
+					rec.Frame(time.Duration(i) * time.Millisecond)
+				}
+				hot, _, _ := rec.ProbeStats()
+				b.ReportMetric(float64(hot-cold)/float64(i), "reshaped/op")
+				b.ReportMetric(float64(cap(d.held))*float64(unsafe.Sizeof(ui.LabelLayout{}))+float64(cap(d.heldRows))*4, "held-B")
+			})
+		}
+	}
+}
