@@ -12,7 +12,7 @@ function Replace-Exact([string]$Text, [string]$Before, [string]$After) {
     return $Text.Replace($Before, $After)
 }
 function Run-Tests([string]$Mode, [string]$Tags, [string]$Label) {
-    go test -mod=readonly -tags $Tags -count=1 -v -run 'Test(Debt61CommentParity|Thumbnail|CatalogThumbnail|FilePanelThumbnail|PublicComments|CommentsFailClosed|CommentsReadLimits|LargeCommentDecode|NativeCommentRequest|DanmakuFrameSequence|WindowsDanmakuFrames|NativePlayerPlaybackRateControl)' . |
+    go test -mod=readonly -tags $Tags -count=1 -v -run 'Test(Debt61CommentParity|Thumbnail|CatalogThumbnail|FilePanelThumbnail|PublicComments|CommentsFailClosed|CommentsReadLimits|LargeCommentDecode|NativeCommentRequest|DanmakuFrameSequence|DanmakuMovingVideo|WindowsDanmakuFrames|WindowsRateSwitch|CommentDensitySeekAndVisibility|NativePlayerPlaybackRateControl)' . |
         Tee-Object -FilePath (Join-Path $out "$Label-$Mode-tests.txt")
     if ($LASTEXITCODE) { throw "Tests failed for $Label $Mode" }
     go test -mod=readonly -tags $Tags -run '^$' -bench '^BenchmarkDanmakuFrame$/^Moving$' -benchtime=128x -count=3 -benchmem . |
