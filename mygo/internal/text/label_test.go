@@ -304,3 +304,105 @@ func TestCachedLabelHonorsFailedPassUntilRepaint(t *testing.T) {
 		})
 	}
 }
+
+func TestCachedLabelPlacementAcrossFontRuns(t *testing.T) {
+	s := New()
+	defer s.CloseEngine()
+	s.engine()
+	s.EnableGlyphHints()
+	s.subpixel = true
+	// Identical font sizes, glyph IDs and shades force hint collisions.
+	// Vary the grid and rounding rule, including DirectWrite's six phases.
+	var line Line
+	for i, grid := range []placement{{1, true}, {2, true}, {4, true}, {6, true}, {8, true}, {4, false}} {
+		f := &Font{Size: 24}
+		s.places[placeKey{f, 256, true}] = grid
+		for q := range grid.n {
+			k := glyphKey{font: f, id: 42, scale: 256, subX: uint8(q), subpixel: true, stroke: 32}
+			image := GlyphImage{OK: true, X: uint16(100*i + q), Left: -1}
+			s.glyphs[k] = &atlasEntry{GlyphImage: image}
+			k.stroke = 0
+			image.X += 10
+			s.glyphs[k] = &atlasEntry{GlyphImage: image}
+		}
+		for _, x := range []float32{-1.125, -0.0625, 0, 0.1875, 0.5, 1.9375} {
+			line.Glyphs = append(line.Glyphs, Glyph{Font: f, ID: 42, X: x})
+		}
+	}
+	buf := make([]LabelGlyph, len(line.Glyphs))
+	for range 2 {
+		got, _ := s.CachedLabel(buf, &line, scene.Rect{}, scene.Rect{X: -4, W: 8, H: 32}, 1, 2, 0, true)
+		if len(got) != len(buf) {
+			t.Fatal("unexpected fallback")
+		}
+		for i, g := range line.Glyphs {
+			if got[i].Stroke != s.StrokeGlyph(g.Font, g.ID, 1, g.X, 0, true, 2) ||
+				got[i].Fill != s.Glyph(g.Font, g.ID, 1, g.X, 0, true) {
+				t.Fatalf("different placement at glyph %d: %+v", i, got[i])
+			}
+		}
+	}
+}
+
+func TestCachedLabelHintStyle(t *testing.T) {
+	styles := map[uint64]bool{}
+	for _, scale := range []uint32{256, 257, 0x80000100} {
+		for _, stroke := range []uint16{1, 257, 65535} {
+			for _, shade := range []Shade{0, 1, Thick, Flat} {
+				for _, subpixel := range []bool{false, true} {
+					k := glyphKey{scale: scale, stroke: stroke, shade: shade, subpixel: subpixel}
+					style := k.labelStyle()
+					if styles[style] {
+						t.Fatalf("style collision for %+v", k)
+					}
+					styles[style] = true
+				}
+			}
+		}
+	}
+}
+
+// Isolate warm hits from the host's native shaper. Phase counts follow
+// the single-position and fractional-position engines.
+func BenchmarkCachedLabelPhases(b *testing.B) {
+	for _, tc := range []struct {
+		name         string
+		phases, span int
+	}{
+		{"Whole", 1, 64}, {"Quarter", 4, 64}, {"Eighth", 8, 64}, {"Fallback", 4, 2},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			s := New()
+			defer s.CloseEngine()
+			s.engine()
+			s.EnableGlyphHints()
+			fs := [2]*Font{{Size: 24}, {Size: 25}}
+			for _, f := range fs {
+				s.places[placeKey{f, 256, false}] = placement{n: tc.phases, round: true}
+				for j := range 12 {
+					for q := range tc.phases {
+						k := glyphKey{font: f, id: uint32(j), scale: 256, subX: uint8(q), stroke: 32}
+						s.glyphs[k] = &atlasEntry{GlyphImage: GlyphImage{OK: true, W: 13, H: 18}}
+						k.stroke = 0
+						s.glyphs[k] = &atlasEntry{GlyphImage: GlyphImage{OK: true, W: 11, H: 16}}
+					}
+				}
+			}
+			var dst [32]LabelGlyph
+			l := Line{Baseline: 18}
+			for i := range dst {
+				l.Glyphs = append(l.Glyphs, Glyph{Font: fs[(i/tc.span)%2], ID: uint32(i % 12), X: float32(i) * 12.25, Y: 18, Advance: 12, Size: 24})
+			}
+			clip := scene.Rect{W: 960, H: 540}
+			i := 0
+			b.ReportAllocs()
+			for b.Loop() {
+				out, _ := s.CachedLabel(dst[:], &l, scene.Rect{X: float32(i%32) * 0.125}, clip, 1, 2, 0, false)
+				if len(out) != len(dst) {
+					b.Fatal("missed cached glyph")
+				}
+				i++
+			}
+		})
+	}
+}

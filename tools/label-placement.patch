@@ -1,0 +1,234 @@
+diff --git a/mygo/internal/text/label.go b/mygo/internal/text/label.go
+index 47b356a..a99840d 100644
+--- a/mygo/internal/text/label.go
++++ b/mygo/internal/text/label.go
+@@ -3 +3,5 @@ package text
+-import "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/scene"
++import (
++	"math"
++
++	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/scene"
++)
+@@ -33,0 +38,5 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
++	// An adjacent run shares the placement grid and rendering options.
++	// Quantize each pen separately, including a carry to the next pixel.
++	var pl placement
++	var k labelHintKey
++	var seed uint32
+@@ -45,0 +55,3 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
++			pl = s.fontPlacement(g.Font, scale, subpixel)
++			k = labelHintKey{font: g.Font, style: key.labelStyle()}
++			seed = uint32(key.stroke)*17 + (math.Float32bits(g.Font.Size) >> 15)
+@@ -47 +59 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
+-		q, _, carry := s.place(g.Font, scale, subpixel, pen)
++		q, _, carry := pl.at(pen)
+@@ -50 +62,7 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
+-		edge, e := s.lookupLabel(key)
++		k.glyph = uint64(g.ID)<<8 | uint64(key.subX)
++		var edge, e *atlasEntry
++		if hint, hit := s.glyphHints.probe(k, seed+g.ID*37+uint32(key.subX)*137); hit {
++			edge, e = hint.edge, hint.fill
++		} else {
++			edge, e = s.fillLabelHint(key, k, hint)
++		}
+@@ -56 +74 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
+-			// lookupLabel stops at the first missing stroke.
++			// fillLabelHint stops at the first missing stroke.
+diff --git a/mygo/internal/text/label_test.go b/mygo/internal/text/label_test.go
+index 9215211..8868480 100644
+--- a/mygo/internal/text/label_test.go
++++ b/mygo/internal/text/label_test.go
+@@ -306,0 +307,102 @@ func TestCachedLabelHonorsFailedPassUntilRepaint(t *testing.T) {
++
++func TestCachedLabelPlacementAcrossFontRuns(t *testing.T) {
++	s := New()
++	defer s.CloseEngine()
++	s.engine()
++	s.EnableGlyphHints()
++	s.subpixel = true
++	// Identical font sizes, glyph IDs and shades force hint collisions.
++	// Vary the grid and rounding rule, including DirectWrite's six phases.
++	var line Line
++	for i, grid := range []placement{{1, true}, {2, true}, {4, true}, {6, true}, {8, true}, {4, false}} {
++		f := &Font{Size: 24}
++		s.places[placeKey{f, 256, true}] = grid
++		for q := range grid.n {
++			k := glyphKey{font: f, id: 42, scale: 256, subX: uint8(q), subpixel: true, stroke: 32}
++			image := GlyphImage{OK: true, X: uint16(100*i + q), Left: -1}
++			s.glyphs[k] = &atlasEntry{GlyphImage: image}
++			k.stroke = 0
++			image.X += 10
++			s.glyphs[k] = &atlasEntry{GlyphImage: image}
++		}
++		for _, x := range []float32{-1.125, -0.0625, 0, 0.1875, 0.5, 1.9375} {
++			line.Glyphs = append(line.Glyphs, Glyph{Font: f, ID: 42, X: x})
++		}
++	}
++	buf := make([]LabelGlyph, len(line.Glyphs))
++	for range 2 {
++		got, _ := s.CachedLabel(buf, &line, scene.Rect{}, scene.Rect{X: -4, W: 8, H: 32}, 1, 2, 0, true)
++		if len(got) != len(buf) {
++			t.Fatal("unexpected fallback")
++		}
++		for i, g := range line.Glyphs {
++			if got[i].Stroke != s.StrokeGlyph(g.Font, g.ID, 1, g.X, 0, true, 2) ||
++				got[i].Fill != s.Glyph(g.Font, g.ID, 1, g.X, 0, true) {
++				t.Fatalf("different placement at glyph %d: %+v", i, got[i])
++			}
++		}
++	}
++}
++
++func TestCachedLabelHintStyle(t *testing.T) {
++	styles := map[uint64]bool{}
++	for _, scale := range []uint32{256, 257, 0x80000100} {
++		for _, stroke := range []uint16{1, 257, 65535} {
++			for _, shade := range []Shade{0, 1, Thick, Flat} {
++				for _, subpixel := range []bool{false, true} {
++					k := glyphKey{scale: scale, stroke: stroke, shade: shade, subpixel: subpixel}
++					style := k.labelStyle()
++					if styles[style] {
++						t.Fatalf("style collision for %+v", k)
++					}
++					styles[style] = true
++				}
++			}
++		}
++	}
++}
++
++// Isolate warm hits from the host's native shaper. Phase counts follow
++// the single-position and fractional-position engines.
++func BenchmarkCachedLabelPhases(b *testing.B) {
++	for _, tc := range []struct {
++		name         string
++		phases, span int
++	}{
++		{"Whole", 1, 64}, {"Quarter", 4, 64}, {"Eighth", 8, 64}, {"Fallback", 4, 2},
++	} {
++		b.Run(tc.name, func(b *testing.B) {
++			s := New()
++			defer s.CloseEngine()
++			s.engine()
++			s.EnableGlyphHints()
++			fs := [2]*Font{{Size: 24}, {Size: 25}}
++			for _, f := range fs {
++				s.places[placeKey{f, 256, false}] = placement{n: tc.phases, round: true}
++				for j := range 12 {
++					for q := range tc.phases {
++						k := glyphKey{font: f, id: uint32(j), scale: 256, subX: uint8(q), stroke: 32}
++						s.glyphs[k] = &atlasEntry{GlyphImage: GlyphImage{OK: true, W: 13, H: 18}}
++						k.stroke = 0
++						s.glyphs[k] = &atlasEntry{GlyphImage: GlyphImage{OK: true, W: 11, H: 16}}
++					}
++				}
++			}
++			var dst [32]LabelGlyph
++			l := Line{Baseline: 18}
++			for i := range dst {
++				l.Glyphs = append(l.Glyphs, Glyph{Font: fs[(i/tc.span)%2], ID: uint32(i % 12), X: float32(i) * 12.25, Y: 18, Advance: 12, Size: 24})
++			}
++			clip := scene.Rect{W: 960, H: 540}
++			i := 0
++			b.ReportAllocs()
++			for b.Loop() {
++				out, _ := s.CachedLabel(dst[:], &l, scene.Rect{X: float32(i%32) * 0.125}, clip, 1, 2, 0, false)
++				if len(out) != len(dst) {
++					b.Fatal("missed cached glyph")
++				}
++				i++
++			}
++		})
++	}
++}
+diff --git a/mygo/internal/text/raster.go b/mygo/internal/text/raster.go
+index 0184809..a66e6bd 100644
+--- a/mygo/internal/text/raster.go
++++ b/mygo/internal/text/raster.go
+@@ -87 +87 @@ type glyphHint struct {
+-	key        glyphKey
++	key        labelHintKey
+@@ -108,9 +108,21 @@ func (s *System) clearGlyphs() {
+-func (s *System) lookupLabel(key glyphKey) (*atlasEntry, *atlasEntry) {
+-	var hint *glyphHint
+-	if s.glyphHints != nil {
+-		// A collision still checks the full font, scale and rendering.
+-		h := key.id*37 + uint32(key.subX)*137 + uint32(key.stroke)*17 + (math.Float32bits(key.font.Size) >> 15)
+-		hint = &s.glyphHints[h%uint32(len(s.glyphHints))]
+-		if hint.key == key {
+-			return hint.edge, hint.fill
+-		}
++// A cached label always has zero shadow. Pack the other rendering
++// options once per font run, without truncating their atlas keys.
++type labelHintKey struct {
++	font  *Font
++	style uint64
++	glyph uint64
++}
++
++func (k *glyphKey) labelStyle() uint64 {
++	style := uint64(k.scale)<<32 | uint64(k.stroke)<<16 | uint64(k.shade)<<8
++	if k.subpixel {
++		style |= 1
++	}
++	return style
++}
++
++// Every collision must check the complete key. The hash only selects
++// a slot, so two fonts of the same size can safely share one.
++func (h *glyphHints) probe(k labelHintKey, hash uint32) (*glyphHint, bool) {
++	if h == nil {
++		return nil, false
+@@ -117,0 +130,5 @@ func (s *System) lookupLabel(key glyphKey) (*atlasEntry, *atlasEntry) {
++	hint := &h[hash%uint32(len(h))]
++	return hint, hint.key == k
++}
++
++func (s *System) fillLabelHint(key glyphKey, k labelHintKey, hint *glyphHint) (*atlasEntry, *atlasEntry) {
+@@ -125,2 +142,2 @@ func (s *System) lookupLabel(key glyphKey) (*atlasEntry, *atlasEntry) {
+-	if hint != nil && fill != nil { // don't remember a partial or failed pair
+-		*hint = glyphHint{key, edge, fill}
++	if hint != nil && fill != nil { // never cache a partial or failed pair
++		*hint = glyphHint{k, edge, fill}
+@@ -416,0 +434,4 @@ func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n i
++	return s.fontPlacement(f, scale, subpixel).at(x)
++}
++
++func (s *System) fontPlacement(f *Font, scale float32, subpixel bool) placement {
+@@ -430,0 +452,4 @@ func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n i
++	return pl
++}
++
++func (pl placement) at(x float32) (q, n int, carry float32) {
+@@ -433 +458,2 @@ func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n i
+-		if q = int(math.Floor(frac*float64(pl.n) + 0.5)); q == pl.n {
++		// frac is nonnegative, including for pens left of the clip.
++		if q = int(frac*float64(pl.n) + 0.5); q == pl.n {
+diff --git a/mygo/internal/text/stroke_atlas_test.go b/mygo/internal/text/stroke_atlas_test.go
+index cdffbd6..112f440 100644
+--- a/mygo/internal/text/stroke_atlas_test.go
++++ b/mygo/internal/text/stroke_atlas_test.go
+@@ -172,0 +173,8 @@ func TestGlyphHintsRespectCollisionsAndEviction(t *testing.T) {
++	lookup := func(key glyphKey) (*atlasEntry, *atlasEntry) {
++		k := labelHintKey{font: key.font, style: key.labelStyle(), glyph: uint64(key.id)<<8 | uint64(key.subX)}
++		h, hit := s.glyphHints.probe(k, 42) // force collisions
++		if hit {
++			return h.edge, h.fill
++		}
++		return s.fillLabelHint(key, k, h)
++	}
+@@ -178 +186 @@ func TestGlyphHintsRespectCollisionsAndEviction(t *testing.T) {
+-	if edge, fill := s.lookupLabel(k); edge != s.glyphs[k] || fill != nil {
++	if edge, fill := lookup(k); edge != s.glyphs[k] || fill != nil {
+@@ -187 +195 @@ func TestGlyphHintsRespectCollisionsAndEviction(t *testing.T) {
+-		if edge, fill := s.lookupLabel(key); edge != s.glyphs[key] || fill != s.glyphs[want] {
++		if edge, fill := lookup(key); edge != s.glyphs[key] || fill != s.glyphs[want] {
+@@ -193 +201 @@ func TestGlyphHintsRespectCollisionsAndEviction(t *testing.T) {
+-	if edge, fill := s.lookupLabel(k); edge != nil || fill != nil {
++	if edge, fill := lookup(k); edge != nil || fill != nil {
+@@ -197 +205 @@ func TestGlyphHintsRespectCollisionsAndEviction(t *testing.T) {
+-	s.lookupLabel(k)
++	lookup(k)
+@@ -199 +207 @@ func TestGlyphHintsRespectCollisionsAndEviction(t *testing.T) {
+-	if edge, fill := s.lookupLabel(k); edge != nil || fill != nil {
++	if edge, fill := lookup(k); edge != nil || fill != nil {

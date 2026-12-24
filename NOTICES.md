@@ -66,3 +66,5 @@
 [固定字幕を含む描画内容の比較の変更](tools/stable-glyphs.patch) は `internal/scene/damage.go` と `internal/scene/damage_test.go` に適用します。描画命令の数が同じときは各命令を一度だけ比較し、変化のない字形のコピーと画像の更新範囲の計算を減らします。
 
 [Windows の短いラベルの計測](tools/label-burst.patch) は `internal/text/dwrite_windows.go` の複数行の作業領域を変更し、`internal/text/burst_windows.go`、`internal/text/burst_windows_test.go`、`ui/burst_windows.go` を追加します。同時に表示される短い文字列を段落に分けて一括計測し、通常のレイアウトキャッシュに挿入します。MyGo の採用コミットに変更はありません。
+
+[弾幕ラベルの字形検索](tools/label-placement.patch) は `internal/text/label.go`、`internal/text/raster.go`、`internal/text/label_test.go`、`internal/text/stroke_atlas_test.go` に適用します。同じフォントが続く間は小数位置の刻みと描画設定を再利用し、文字ごとに位置を求めて縁取りと塗りの組を照合します。フォントが切り替わるときは設定を取り直します。移植元とライセンスは従来どおりです。
