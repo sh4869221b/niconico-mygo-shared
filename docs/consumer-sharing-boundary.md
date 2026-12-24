@@ -1,0 +1,21 @@
+# Consumer sharing boundary (#61)
+
+The applications already share `comment.ReadBlocks`, `ReadArray`, `Decoder.ReadRow`, `Normalize`, `Sort`, response-cap helpers and `bounded.Read`. Keep the differences:
+- Niconeon strict thread/fork validation and history completeness, per-profile poster tokens, persistent/offline cache, and local sidecar files.
+- Desktop compatible legacy JSON merge semantics and video-scoped author identity, catalog/session-driven fetching and in-memory visible thumbnail cache.
+- Both retain up to `comment.Limit` comment rows; filtered rows and partial thread responses differ and must not be silently reinterpreted.
+- Startup danmaku metrics: the desktop player reuses measured keys for the current seek and view; the local player uses an opening batch. Keep each application's start gate, allocation policy and user controls.
+- Image metadata header checks are shared by `thumbnail.Limits.Validate` without imposing a host, redirect, transport, byte limit, output scale or cache policy. Niconeon keeps JPEG/PNG/WebP only, 2048 max dimension, 2 MiPixels max and local cache policy. Desktop retains registered formats, 1920 max dimension and cancellation checks. All codecs registered by the existing MyGo bitmap loader are available.
+
+The versioned library must be published before the consumers can adopt the new API without an unpublished pseudo-version or permanent replace directive. For consumer migration, keep the existing matching CI, compare retention limits and malformed data, and benchmark same synthetic streams at 2x and allocations on the same machine. It is not sufficient to compare unrelated timing targets or merely compile both apps. Do not assert matching visual results.
+
+## Candidate validation record
+
+[Windows comparison 51492469397](https://github.com/sh4869221b/niconico-mygo-shared/actions/runs/51492469397) used Go 1.27.5 and the same Windows x64 runner for both arms, Niconeon commit 906502a0ceeb4c98234981122872a9cc14bef797 and Desktop b610bb27a39c0829ca5290a2245081b0ce9e0cae. The [disposable comparison workflow and script at 5438d5c9](https://github.com/sh4869221b/niconico-mygo-shared/tree/5438d5c9d23e0795bd8f451327964bb25f7bbe27/tools) adapted the actual production thumbnail call sites, used a local replacement in CI only, and compiled each candidate. It deleted the candidate executables. The temporary experiment is not a permanent additional CI gate; the normal consumer compatibility workflow now covers future changes.
+
+- A common fixture of more than 15,000 rows yielded exactly 15,000 retained rows in all four arms, identical sorted body/timestamp hash `764fd2876554aae4681589f0e93f42086a8e8d47908c5c0e8359500137d6f866`. The malformed tail was rejected and legacy missing metadata was accepted in each arm. Each application's separate identity/cache/error tests also passed.
+- Niconeon `TestWindowsRateSwitch`, `TestWindowsDanmakuFrames` (1x/2x), `TestCommentDensitySeekAndVisibility`; Desktop `TestDanmakuMovingVideo/Opening2x`, playback speed controls and thumbnail tests all passed at the pinned version and candidate.
+- Synthetic 2x advancing-clock render benchmark (60Hz frame cadence, 128 frames, three runs): Niconeon median 146.653 vs 156.097 us/frame; Desktop median 145.499 vs 148.273 us/frame. Both approximately 2722–2723 bytes/frame and 15 allocations/frame; one Desktop candidate sample reached 301.564 us/frame. The candidate changes image-header validation only, not the renderer path. This small, noisy comparison establishes no speed benefit or conclusive timing non-regression; identical allocations and functional tests support the correctness of the extraction. Do not claim improved frame presentation or equivalence of visual results between products.
+- Shared validation tests cover malformed encoded data, JPEG/PNG/WebP versus the wider Desktop format policy, per-consumer dimension/area boundaries and overflow-safe checks. Each consumer still calls its existing bitmap decoder only after metadata validation, with its original byte/transport/cache limits and cancellation policy.
+
+Next: after a normal tagged release, adopt this API in consumer production branches without a permanent replace and run their pinned packaged Windows checks again. Physical monitor presentation and real account sessions remain outside this synthetic proof.
