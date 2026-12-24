@@ -63,3 +63,124 @@ jobs:
           cmp mygo/LICENSE third_party/mygo-LICENSE
           go list -m all > "$RUNNER_TEMP/modules"
           if grep -E 'github.com/(egoist/mygo|sh4869221b/niconico-desktop-mygo)| => ' "$RUNNER_TEMP/modules"; then exit 1; fi
+
+  consumers:
+    name: Consumer compatibility (${{ matrix.app }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: niconeon
+            go-version-file: consumer/.go-version
+          - app: niconico-desktop-mygo
+            go-version-file: consumer/go.mod
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      GOOS: windows
+      GOARCH: amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Test the PR merge candidate, the same checkout as the test job.
+          path: shared
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sh4869221b/${{ matrix.app }}
+          ref: main
+          path: consumer
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ matrix.go-version-file }}
+          cache: false
+      - name: Record exact SHAs and use candidate only in temporary checkout
+        shell: pwsh
+        working-directory: consumer
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = (Resolve-Path ../shared).Path
+          $consumerSha = git rev-parse --verify HEAD
+          if ($LASTEXITCODE -or $consumerSha -cnotmatch '^[a-f0-9]{40}$') { throw 'Cannot identify consumer' }
+          $sharedSha = git -C $candidate rev-parse --verify HEAD
+          if ($LASTEXITCODE -or $sharedSha -cnotmatch '^[a-f0-9]{40}$') { throw 'Cannot identify candidate' }
+          @("Consumer: $consumerSha", "Shared candidate: $sharedSha") | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $shared = 'github.com/sh4869221b/niconico-mygo-shared'
+          # Use a relative path (sibling checkouts) in the disposable module.
+          go mod edit "-replace=$shared=../shared"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod tidy
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dependency = go list -mod=readonly -m -json $shared | ConvertFrom-Json
+          if ($LASTEXITCODE -or !$dependency.Replace -or (Resolve-Path $dependency.Replace.Dir).Path -cne $candidate) {
+            throw 'Expected the candidate shared module'
+          }
+          go mod verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test and build Niconeon with its production and renderer tags
+        if: matrix.app == 'niconeon'
+        working-directory: consumer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $shared = 'github.com/sh4869221b/niconico-mygo-shared'
+          $engine = "$shared/mygo"
+          node --test tools/past_page.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -mod=readonly -tags 'mygo_noinspector,mygo_danmaku_render' -count=1 -v ./... "$shared/danmaku"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go vet -mod=readonly -tags 'mygo_noinspector,mygo_danmaku_render' ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = [IO.File]::ReadAllText((Resolve-Path VERSION)).Trim()
+          $source = git rev-parse --verify HEAD
+          if ($LASTEXITCODE -or !$version) { throw 'Cannot determine candidate version' }
+          $flags = "-s -w -H windowsgui -X ${engine}.production=1 -X main.packageVersion=$version -X main.packageCommit=$source"
+          go test -mod=readonly -trimpath -buildvcs=false -tags 'mygo_noinspector,niconeon_production_test' -ldflags $flags -count=1 -v -run '^TestWindowsProduction$' . | Tee-Object -Variable productionLog
+          if ($LASTEXITCODE -or !($productionLog -cmatch '^--- PASS: TestWindowsProduction ')) {
+            throw 'Expected the Niconeon production regression to run and pass'
+          }
+          go test -c -mod=readonly -trimpath -tags 'mygo_noinspector,niconeon_package_test' -o "$env:RUNNER_TEMP/niconeon-package.test.exe" .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -mod=readonly -trimpath -buildvcs=false -tags mygo_noinspector -ldflags $flags -o "$env:RUNNER_TEMP/Niconeon-candidate.exe" .
+      - name: Test and build Niconico Desktop MyGo with its normal and measurement tags
+        if: matrix.app == 'niconico-desktop-mygo'
+        shell: pwsh
+        working-directory: consumer
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $shared = 'github.com/sh4869221b/niconico-mygo-shared'
+          go test -mod=readonly -count=1 ./... "$shared/danmaku" "$shared/mygo/internal/windows" "$shared/mygo/ui" "$shared/mygo/internal/text" "$shared/mygo/internal/gpu" "$shared/mygo/internal/scene"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test player_web.test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -mod=readonly -count=1 -v "$shared/mygo/ui/video"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -mod=readonly -tags mygo_webview_regression -count=1 -v "$shared/mygo"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -mod=readonly -tags mygo_measure58 -count=1 -v -run '^TestMeasure58FlushesCallbackWithoutCallingSinkFromWorker$' "$shared/mygo/ui/video" | Tee-Object -Variable callbackLog
+          if ($LASTEXITCODE -or !($callbackLog -cmatch '^--- PASS: TestMeasure58FlushesCallbackWithoutCallingSinkFromWorker ')) {
+            throw 'Expected the HLS callback regression to run and pass'
+          }
+          foreach ($tag in 'mygo_measure58','mygo_measure60','mygo_danmaku_render') {
+            go test -c -mod=readonly -tags $tag -o "$env:RUNNER_TEMP/$tag.exe" .
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          go vet -mod=readonly ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -mod=readonly -trimpath -ldflags '-H=windowsgui -X=main.version=dev' -o "$env:RUNNER_TEMP/Desktop-candidate.exe" .
+      - name: Ensure the candidate shared tree was not modified
+        if: always()
+        working-directory: shared
+        shell: pwsh
+        run: git diff --exit-code
+  consumer-compatibility:
+    name: Consumer compatibility
+    if: always()
+    needs: consumers
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful candidate tests in both consumers
+        env:
+          RESULT: ${{ needs.consumers.result }}
+        run: test "$RESULT" = success
