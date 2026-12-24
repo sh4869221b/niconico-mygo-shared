@@ -426,7 +426,7 @@ func TestPlacementGroupsAfterPartition(t *testing.T) {
 			if want := (i + 1) & -(i + 1); n != want {
 				t.Fatalf("after row %d: merged %d rows, want %d", i, n, want)
 			}
-			want := summarizeGroup(boxes, slices.Clone(rows[i+1-n:i+1]))
+			want := (&placement{boxes: boxes}).summarizeGroup(slices.Clone(rows[i+1-n : i+1]))
 			slices.Sort(want.rows)
 			slices.Sort(last.rows)
 			if !slices.Equal(last.rows, want.rows) || last.first != want.first || last.last != want.last ||
@@ -457,7 +457,7 @@ func TestPlacementGroupBandsOnDemand(t *testing.T) {
 		{position: Top, Box: Box{End: FixedLifetime, Width: 100}, band: verticalBand{1, 3}},
 		{position: Top, Box: Box{End: FixedLifetime, Width: 90}, band: verticalBand{3, 5}},
 	}}
-	g := summarizeGroup(p.boxes, []int{0, 1})
+	g := p.summarizeGroup([]int{0, 1})
 	c := plannedComment{position: Bottom, Box: Box{Start: FixedLifetime, Width: 30}}
 	g.collect(&p, c, 2, 640, 2)
 	if g.bands != nil || len(p.edges) != 0 {
@@ -836,5 +836,51 @@ func TestBurstOverflowStillFitsSmallLabels(t *testing.T) {
 	p.restart(nil, 0, true)
 	if p.noFit != [2]float32{} {
 		t.Fatal("kept an overflow threshold after a restart")
+	}
+}
+
+func TestGroupScratchAcrossCuts(t *testing.T) {
+	var p placement
+	first := p.groups.next()
+	first.rows = []int{2, 7}
+	first.child[0] = p.groups.next()
+	first.bands = p.groups.reserve(2)
+	first.bands.add(verticalBand{1, 2}, 1)
+	other := p.groups.reserve(2)
+	other.add(verticalBand{4, 7}, 1)
+	// A band may grow beyond the hint during a merge.
+	first.bands.add(verticalBand{9, 10}, 1)
+	if !slices.Equal(other, coverage{{Y: 4, delta: 1}, {Y: 7, delta: -1}}) {
+		t.Fatal("growing a band overwrote another group")
+	}
+
+	// Keep references live past the last pooled block. Extra requests
+	// must fall back to fresh storage, never wrap around to earlier rows.
+	var nodes []*placementGroup
+	for i := range maxGroupBlocks*groupBlock + 4 {
+		node := p.groups.next()
+		node.first = i
+		node.bands = p.groups.reserve(2 * coverageHintRows)
+		node.bands.add(verticalBand{float32(i), float32(i + 1)}, 1)
+		nodes = append(nodes, node)
+	}
+	for i, node := range nodes {
+		if node.first != i || len(node.bands) != 2 || node.bands[0].Y != float32(i) {
+			t.Fatalf("node or coverage reused too soon at %d", i)
+		}
+	}
+	if len(p.groups.nodes) != maxGroupBlocks || len(p.groups.edges) != maxGroupBlocks {
+		t.Fatal("scratch exceeded or failed to use the bounded blocks")
+	}
+	p.restart(nil, 0, false)
+	if len(first.rows) != 2 || first.child[0] == nil || len(first.bands) != 4 {
+		t.Fatal("cleared active groups during a same-interval seek")
+	}
+	p.restart(nil, 0, true)
+	if p.groups.next() != first || first.rows != nil || first.child[0] != nil || first.bands != nil {
+		t.Fatal("a new interval must reuse empty nodes")
+	}
+	if bands := p.groups.reserve(2); len(bands) != 0 || cap(bands) != 2 {
+		t.Fatal("retained coverage after a cut")
 	}
 }
