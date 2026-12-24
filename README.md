@@ -62,3 +62,21 @@ Windows の `TrySetRate` は、Media Foundation が速度変更を受理して�
 [Renovate](.github/renovate.json) は Go モジュール、GitHub Actions の固定 SHA と版、[CI の `setup-go` の `go-version`](.github/workflows/test.yml) を確認します。`go.mod` の `go` は利用側の最小対応版です。CI のテスト版とは分けて管理し、最小対応版の変更は両アプリへの影響を確認して判断します。
 
 パッチと SHA の更新はまとめ、マイナー・メジャー更新は Dependency Dashboard で承認してから PR を作成します。自動マージは行いません。レビュー時には `go.mod` の差分、[依存ライセンスと版の記載](NOTICES.md)、Linux・Windows x64・Windows ARM64 のテスト結果を確認してください。
+
+## 同梱 MyGo の上流追従と公開手順
+
+上流の基準は [egoist/mygo v0.11.1 (a6b1443931c10e6308c5fec726ec9544ee54bba5)](https://github.com/egoist/mygo/tree/a6b1443931c10e6308c5fec726ec9544ee54bba5) です。ただし取り込み対象は上流そのものではなく Desktop の e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac / af9b08c80cb5e5f33319166aaf3b56739bba7386 です。[NOTICES.md](NOTICES.md) に来歴と目的、[tools/import-mygo.py](tools/import-mygo.py) の COMMIT・TREE・PATCHES・PATCH_FILES・ADDED_FILES・SKIP に再現条件を記録しています。この 2 つを変更時に一緒に更新してください。異なる上流版の検証ブランチと公開済み採用版を混同しないでください。
+
+### 更新を検討するとき
+
+- 新版の修正・ライセンス・Go の最低対応版・必要なモジュールを読み、改善の必要性と既存 API の互換性（Media Foundation、WebView2、GPU 描画、文字計測、Windows x64/ARM64）を確認する。単なる新版の公開を理由に採用しない。
+- 別の作業ツリーで、旧上流版から現行ベースへの Desktop 独自差分と、現行ベースから共有側へのパッチの両方を調べる。上流の差分と比較して、取り込む・既修正のため不要・未採用を変更ごとに記録する。元の作業ツリーや公開バージョンを上書きしない。
+- 新候補はコミットとツリーを固定し、Go の import path の変換、除外ファイル、パッチ適用順を再現できるようにする。旧パッチのうち不要になったものは理由を記録し、残す回帰テストを明示する。再現できない差分のまま更新しない。
+- 検証を実施する: Linux/Windows x64/ARM64 の全テストと import-mygo.py の全ファイル照合、Media Foundation の先頭フレーム復旧・速度・バッファリング回復、公式ログインのウィンドウ開閉、描画の混雑・再構築・2倍速を確認する。個人アカウントの認証や実機の表示頻度はホスト CI で実証したとみなさない。
+- MIT の同梱本文と第三者のライセンス、依存グラフ、実際の配布物の通知を照合する。ライセンス条件に疑義があれば公開しない。
+
+### リリース前と公開後の両アプリ検証
+
+Shared library の CI では単体テストに加え、Consumer compatibility の Windows x64 マトリクスで両アプリの main と候補 Shared を一時的に組み合わせる。各実行の SHA をログ・サマリーに記録する。利用側の本番 go.mod と go.sum は変更せず、CI の一時チェックアウトだけでローカル replace と go mod tidy を実行する。テスト・タグ付きビルドは候補の適合性を検査し、公開 ZIP を作るものではない。個別ジョブの成功のみを採用可とみなし、未実行・キャンセル・失敗の場合は再評価する。
+
+公開判断には単体 CI と Consumer compatibility の 2 製品分の成功、必要な実機検証、ライセンスの確認が必要です。公開後は既存 Renovate の依存更新で利用側の固定版と go.sum を更新し、各アプリの通常の Windows 配布 ZIP の検証を行う。自動マージ、利用側の永続的な replace、未検証のリリースは行わない。障害時は利用側を既知良好な固定版と対応する go.sum に戻し、両製品で再検証する。既存タグや配布物を上書きしない。
