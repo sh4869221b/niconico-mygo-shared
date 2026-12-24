@@ -86,7 +86,7 @@ func TestDebt61CommentParity(t *testing.T) {
             $text = (Get-Content -Raw thumbnail.go).Replace("`r`n", "`n")
             $text = Replace-Exact $text "`t`"bytes`"`n" ''
             $text = Replace-Exact $text "`t`"image`"`n" ''
-            $text = Replace-Exact $text "`t`"github.com/sh4869221b/niconico-mygo-shared/bounded`"`n" "`t`"github.com/sh4869221b/niconico-mygo-shared/bounded`"`n`t`"github.com/sh4869221b/niconico-mygo-shared/thumbnail`"`n"
+            $text = Replace-Exact $text "`t`"github.com/sh4869221b/niconico-mygo-shared/bounded`"`n" "`t`"github.com/sh4869221b/niconico-mygo-shared/bounded`"`n`tthumbnailcheck `"github.com/sh4869221b/niconico-mygo-shared/thumbnail`"`n"
             if ($label -eq 'niconeon') {
                 $before = @'
 	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
@@ -94,7 +94,7 @@ func TestDebt61CommentParity(t *testing.T) {
 		cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 2048 || cfg.Height > 2048 || cfg.Width*cfg.Height > 2<<20 {
 '@
                 $after = @'
-	limits := thumbnail.Limits{MaxDimension: 2048, MaxPixels: 2 << 20, Formats: []string{"jpeg", "png", "webp"}}
+	limits := thumbnailcheck.Limits{MaxDimension: 2048, MaxPixels: 2 << 20, Formats: []string{"jpeg", "png", "webp"}}
 	if !limits.Validate(data) {
 '@
             } else {
@@ -104,7 +104,7 @@ func TestDebt61CommentParity(t *testing.T) {
 		info.Width > thumbnailMaxDimension || info.Height > thumbnailMaxDimension {
 '@
                 $after = @'
-	limits := thumbnail.Limits{MaxDimension: thumbnailMaxDimension}
+	limits := thumbnailcheck.Limits{MaxDimension: thumbnailMaxDimension}
 	if !limits.Validate(data) || ctx.Err() != nil {
 '@
             }
