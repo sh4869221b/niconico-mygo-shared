@@ -283,8 +283,64 @@ func (s *placementGroups) collect(p *placement, c plannedComment, end int, width
 	}
 }
 
-func summarizeGroup(boxes []plannedComment, rows []int) *placementGroup {
-	g := &placementGroup{rows: rows, first: rows[0], last: rows[0], minWidth: boxes[rows[0]].Width}
+// Short-lived group summaries and initial edge buffers live until the
+// next placement cut. Allocate in small blocks so a growing tree never
+// moves previously issued nodes. Retain at most 256 nodes and 2048 edges.
+const (
+	groupBlock     = 16
+	edgeBlock      = groupBlock * coverageHintRows
+	maxGroupBlocks = 16
+)
+
+type groupScratch struct {
+	nodes   []*[groupBlock]placementGroup
+	edges   []*[edgeBlock]overlapEdge
+	n, used int
+}
+
+func (g *groupScratch) next() *placementGroup {
+	i := g.n / groupBlock
+	if i == maxGroupBlocks {
+		return new(placementGroup)
+	}
+	if i == len(g.nodes) {
+		g.nodes = append(g.nodes, new([groupBlock]placementGroup))
+	}
+	node := &g.nodes[i][g.n%groupBlock]
+	g.n++
+	return node
+}
+
+func (g *groupScratch) reserve(n int) coverage {
+	i, offset := g.used/edgeBlock, g.used%edgeBlock
+	if offset+n > edgeBlock {
+		i++
+		offset = 0
+	}
+	if i >= maxGroupBlocks || n > edgeBlock {
+		return make(coverage, 0, n)
+	}
+	if i == len(g.edges) {
+		g.edges = append(g.edges, new([edgeBlock]overlapEdge))
+	}
+	g.used = i*edgeBlock + offset + n
+	// A growing band must not overwrite its neighbor.
+	return g.edges[i][offset : offset : offset+n]
+}
+
+func (g *groupScratch) reset() {
+	// Forget rows, descendants and grown bands. The edge blocks hold
+	// only numbers, and are issued as empty slices again.
+	for i := 0; i < g.n; i += groupBlock {
+		clear(g.nodes[i/groupBlock][:])
+	}
+	g.n, g.used = 0, 0
+}
+
+func (p *placement) summarizeGroup(rows []int) *placementGroup {
+	boxes := p.boxes
+	g := p.groups.next()
+	*g = placementGroup{rows: rows, first: rows[0], last: rows[0], minWidth: boxes[rows[0]].Width}
 	for _, i := range rows {
 		b := boxes[i].Box
 		g.first, g.last = min(g.first, i), max(g.last, i)
@@ -298,7 +354,7 @@ func summarizeGroup(boxes []plannedComment, rows []int) *placementGroup {
 // immutable for the lifetime of this group, so defer the vertical index.
 func (f *placementGroup) include(p *placement, optional bool) {
 	if f.bands == nil {
-		f.bands = make(coverage, 0, 2*min(len(f.rows), coverageHintRows))
+		f.bands = p.groups.reserve(2 * min(len(f.rows), coverageHintRows))
 		for _, i := range f.rows {
 			f.bands.add(p.boxes[i].band, 1)
 		}
@@ -361,8 +417,8 @@ func (f *placementGroup) collect(p *placement, c plannedComment, end int, width,
 			slices.Sort(f.rows)
 		}
 		mid := len(f.rows) / 2
-		f.child[0] = summarizeGroup(p.boxes, f.rows[:mid])
-		f.child[1] = summarizeGroup(p.boxes, f.rows[mid:])
+		f.child[0] = p.summarizeGroup(f.rows[:mid])
+		f.child[1] = p.summarizeGroup(f.rows[mid:])
 	}
 	for _, child := range f.child {
 		child.collect(p, c, end, width, margin)

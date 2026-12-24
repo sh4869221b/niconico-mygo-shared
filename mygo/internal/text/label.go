@@ -1,6 +1,10 @@
 package text
 
-import "github.com/sh4869221b/niconico-mygo-shared/mygo/internal/scene"
+import (
+	"math"
+
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/internal/scene"
+)
 
 // LabelGlyph is a pair of cached glyph images and their device origin.
 type LabelGlyph struct {
@@ -31,6 +35,11 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
 	// for this key until MakeRoom. Use the same result on the first
 	// pass only. Never put this placeholder in the atlas or its hints.
 	var omitted atlasEntry
+	// An adjacent run shares the placement grid and rendering options.
+	// Quantize each pen separately, including a carry to the next pixel.
+	var pl placement
+	var k labelHintKey
+	var seed uint32
 	for i := range glyphs {
 		g := &glyphs[i]
 		pen := (x + g.X) * scale
@@ -43,17 +52,26 @@ func (s *System) CachedLabel(dst []LabelGlyph, line *Line, box, clip scene.Rect,
 		if key.font != g.Font {
 			key.font = g.Font
 			key.shade = g.Font.shadeFor(shade)
+			pl = s.fontPlacement(g.Font, scale, subpixel)
+			k = labelHintKey{font: g.Font, style: key.labelStyle()}
+			seed = uint32(key.stroke)*17 + (math.Float32bits(g.Font.Size) >> 15)
 		}
-		q, _, carry := s.place(g.Font, scale, subpixel, pen)
+		q, _, carry := pl.at(pen)
 		key.id = g.ID
 		key.subX = uint8(q)
-		edge, e := s.lookupLabel(key)
+		k.glyph = uint64(g.ID)<<8 | uint64(key.subX)
+		var edge, e *atlasEntry
+		if hint, hit := s.glyphHints.probe(k, seed+g.ID*37+uint32(key.subX)*137); hit {
+			edge, e = hint.edge, hint.fill
+		} else {
+			edge, e = s.fillLabelHint(key, k, hint)
+		}
 		if edge == nil {
 			if _, out := s.outGlyphs[key]; !out || s.rooms != 0 {
 				return nil, false
 			}
 			edge = &omitted
-			// lookupLabel stops at the first missing stroke.
+			// fillLabelHint stops at the first missing stroke.
 			fillKey := key
 			fillKey.stroke = 0
 			e = s.glyphs[fillKey]

@@ -26,6 +26,7 @@ type placement struct {
 	cut, nextCut     int64
 	moving           [2]scrollIndex // actual width, then preferred horizontal margin
 	fixed, scrolling placementGroups
+	groups           groupScratch
 	// Scratch for one placement. No glyphs or source text are retained.
 	edges, scratch []overlapEdge
 	// Conflicts before bottom reflection for adjacent fixed captions:
@@ -157,6 +158,7 @@ func (p *placement) restart(cues []Cue, ms int64, resized bool) int {
 		p.noFit = [2]float32{}
 		p.fixedNext = 0
 		p.resetMoving()
+		p.groups.reset()
 		p.fixed.reset()
 		p.scrolling.reset()
 		p.fixedOrder = p.fixedOrder[:0]

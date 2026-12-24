@@ -84,7 +84,7 @@ type glyphKey struct {
 type glyphHints [1024]glyphHint
 
 type glyphHint struct {
-	key        glyphKey
+	key        labelHintKey
 	edge, fill *atlasEntry
 }
 
@@ -105,16 +105,33 @@ func (s *System) clearGlyphs() {
 	s.strokes = strokeKernel{}
 }
 
-func (s *System) lookupLabel(key glyphKey) (*atlasEntry, *atlasEntry) {
-	var hint *glyphHint
-	if s.glyphHints != nil {
-		// A collision still checks the full font, scale and rendering.
-		h := key.id*37 + uint32(key.subX)*137 + uint32(key.stroke)*17 + (math.Float32bits(key.font.Size) >> 15)
-		hint = &s.glyphHints[h%uint32(len(s.glyphHints))]
-		if hint.key == key {
-			return hint.edge, hint.fill
-		}
+// A cached label always has zero shadow. Pack the other rendering
+// options once per font run, without truncating their atlas keys.
+type labelHintKey struct {
+	font  *Font
+	style uint64
+	glyph uint64
+}
+
+func (k *glyphKey) labelStyle() uint64 {
+	style := uint64(k.scale)<<32 | uint64(k.stroke)<<16 | uint64(k.shade)<<8
+	if k.subpixel {
+		style |= 1
 	}
+	return style
+}
+
+// Every collision must check the complete key. The hash only selects
+// a slot, so two fonts of the same size can safely share one.
+func (h *glyphHints) probe(k labelHintKey, hash uint32) (*glyphHint, bool) {
+	if h == nil {
+		return nil, false
+	}
+	hint := &h[hash%uint32(len(h))]
+	return hint, hint.key == k
+}
+
+func (s *System) fillLabelHint(key glyphKey, k labelHintKey, hint *glyphHint) (*atlasEntry, *atlasEntry) {
 	edge := s.glyphs[key]
 	if edge == nil {
 		return nil, nil
@@ -122,8 +139,8 @@ func (s *System) lookupLabel(key glyphKey) (*atlasEntry, *atlasEntry) {
 	fillKey := key
 	fillKey.stroke = 0
 	fill := s.glyphs[fillKey]
-	if hint != nil && fill != nil { // don't remember a partial or failed pair
-		*hint = glyphHint{key, edge, fill}
+	if hint != nil && fill != nil { // never cache a partial or failed pair
+		*hint = glyphHint{k, edge, fill}
 	}
 	return edge, fill
 }
@@ -414,6 +431,10 @@ func (s *System) Origin(f *Font, scale, x float32, opaque bool) float32 {
 // is at x: at position q of the n within a pixel, carry pixels right of
 // the pixel x is in.
 func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32) {
+	return s.fontPlacement(f, scale, subpixel).at(x)
+}
+
+func (s *System) fontPlacement(f *Font, scale float32, subpixel bool) placement {
 	pk := placeKey{f, uint32(scale*256 + 0.5), subpixel}
 	// Adjacent glyphs usually have the same font and scale. Keep the
 	// last placement under the same lock and lifetime as the map.
@@ -428,9 +449,14 @@ func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n i
 		}
 		s.lastPlaceKey, s.lastPlace = pk, pl
 	}
+	return pl
+}
+
+func (pl placement) at(x float32) (q, n int, carry float32) {
 	frac := float64(x) - math.Floor(float64(x))
 	if pl.round {
-		if q = int(math.Floor(frac*float64(pl.n) + 0.5)); q == pl.n {
+		// frac is nonnegative, including for pens left of the clip.
+		if q = int(frac*float64(pl.n) + 0.5); q == pl.n {
 			return 0, pl.n, 1
 		}
 		return q, pl.n, 0
