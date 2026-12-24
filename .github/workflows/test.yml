@@ -136,8 +136,10 @@ jobs:
           $source = git rev-parse --verify HEAD
           if ($LASTEXITCODE -or !$version) { throw 'Cannot determine candidate version' }
           $flags = "-s -w -H windowsgui -X ${engine}.production=1 -X main.packageVersion=$version -X main.packageCommit=$source"
-          go test -mod=readonly -trimpath -buildvcs=false -tags 'mygo_noinspector,niconeon_production_test' -ldflags $flags -count=1 -run '^TestWindowsProduction$' .
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -mod=readonly -trimpath -buildvcs=false -tags 'mygo_noinspector,niconeon_production_test' -ldflags $flags -count=1 -v -run '^TestWindowsProduction$' . | Tee-Object -Variable productionLog
+          if ($LASTEXITCODE -or !($productionLog -cmatch '^--- PASS: TestWindowsProduction ')) {
+            throw 'Expected the Niconeon production regression to run and pass'
+          }
           go test -c -mod=readonly -trimpath -tags 'mygo_noinspector,niconeon_package_test' -o "$env:RUNNER_TEMP/niconeon-package.test.exe" .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go build -mod=readonly -trimpath -buildvcs=false -tags mygo_noinspector -ldflags $flags -o "$env:RUNNER_TEMP/Niconeon-candidate.exe" .
@@ -156,8 +158,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go test -mod=readonly -tags mygo_webview_regression -count=1 -v "$shared/mygo"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          go test -mod=readonly -tags mygo_measure58 -run '^TestMeasure58FlushesCallbackWithoutCallingSinkFromWorker$' "$shared/mygo/ui/video"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -mod=readonly -tags mygo_measure58 -count=1 -v -run '^TestMeasure58FlushesCallbackWithoutCallingSinkFromWorker$' "$shared/mygo/ui/video" | Tee-Object -Variable callbackLog
+          if ($LASTEXITCODE -or !($callbackLog -cmatch '^--- PASS: TestMeasure58FlushesCallbackWithoutCallingSinkFromWorker ')) {
+            throw 'Expected the HLS callback regression to run and pass'
+          }
           foreach ($tag in 'mygo_measure58','mygo_measure60','mygo_danmaku_render') {
             go test -c -mod=readonly -tags $tag -o "$env:RUNNER_TEMP/$tag.exe" .
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
