@@ -12,7 +12,7 @@ function Replace-Exact([string]$Text, [string]$Before, [string]$After) {
     return $Text.Replace($Before, $After)
 }
 function Run-Tests([string]$Mode, [string]$Tags, [string]$Label) {
-    go test -mod=readonly -tags $Tags -count=1 -v -run 'Test(Thumbnail|CatalogThumbnail|FilePanelThumbnail|PublicComments|CommentsFailClosed|CommentsReadLimits|LargeCommentDecode|NativeCommentRequest|DanmakuFrameSequence|WindowsDanmakuFrames|NativePlayerPlaybackRateControl)' . |
+    go test -mod=readonly -tags $Tags -count=1 -v -run 'Test(Debt61CommentParity|Thumbnail|CatalogThumbnail|FilePanelThumbnail|PublicComments|CommentsFailClosed|CommentsReadLimits|LargeCommentDecode|NativeCommentRequest|DanmakuFrameSequence|WindowsDanmakuFrames|NativePlayerPlaybackRateControl)' . |
         Tee-Object -FilePath (Join-Path $out "$Label-$Mode-tests.txt")
     if ($LASTEXITCODE) { throw "Tests failed for $Label $Mode" }
     go test -mod=readonly -tags $Tags -run '^$' -bench '^BenchmarkDanmakuFrame$/^Moving$' -benchtime=128x -count=3 -benchmem . |
@@ -38,6 +38,47 @@ try {
             $bench = Get-Content -Raw native_danmaku_bench_test.go
             $bench = Replace-Exact $bench 'int64(i%512)*1000/60' 'int64(i%512)*2000/60'
             [IO.File]::WriteAllText((Resolve-Path native_danmaku_bench_test.go), $bench)
+            # One identical response for both applications: all rows beyond the
+            # retention boundary are still parsed, with incomplete data recorded.
+            $decode = if ($label -eq 'niconeon') {
+                'result, err := (commentBlocks{[]byte(raw)}).decode(map[threadTarget]bool{{"1", "main"}: true}, "sm9", posterKey{}); return result.rows, err'
+            } else {
+                'return decodeNativeCommentRows([]byte(raw), "sm9")'
+            }
+            $fixture = @'
+package main
+import (
+    "crypto/sha256"
+    "fmt"
+    "strings"
+    "testing"
+)
+func debt61Decode(raw string) ([]timedComment, error) {
+    DECODE
+}
+func TestDebt61CommentParity(t *testing.T) {
+    var b strings.Builder
+    b.WriteString(`{"meta":{"status":200},"data":{"threads":[{"id":"1","fork":"main","comments":[{"body":"","vposMs":0},`)
+    for i := 0; i < nativeCommentLimit+10; i++ {
+        if i > 0 { b.WriteByte(',') }
+        fmt.Fprintf(&b, `{"body":"%d","vposMs":%d,"commands":["ue"]}`, i, i%99)
+    }
+    b.WriteString(`]}]}}`)
+    rows, err := debt61Decode(b.String())
+    if err != nil || len(rows) != nativeCommentLimit {
+        t.Fatalf("retention: %d %v", len(rows), err)
+    }
+    sortCommentRows(rows)
+    hash := sha256.New()
+    for _, row := range rows { fmt.Fprintf(hash, "%s:%d;", row.Body, row.VposMs) }
+    t.Logf("DEBT61 retained=%d hash=%x", len(rows), hash.Sum(nil))
+    _, err = debt61Decode(strings.Replace(b.String(), `]}]}}`, `,{"body":12}]}]}}`, 1))
+    t.Logf("DEBT61 malformed-tail-rejected=%t", err != nil)
+    _, err = debt61Decode(`{"meta":{"status":200},"data":{"threads":[{"comments":[{"body":"valid","vposMs":1}]}]}}`)
+    t.Logf("DEBT61 missing-thread-meta-rejected=%t", err != nil)
+}
+'@
+            [IO.File]::WriteAllText((Join-Path (Get-Location) 'debt61_fixture_test.go'), $fixture.Replace('DECODE', $decode))
             Run-Tests 'pinned' $tags $label
 
             # Apply the precise production call-site adaptation in the checkout;
@@ -74,6 +115,9 @@ try {
             go mod tidy
             if ($LASTEXITCODE) { throw 'Candidate module resolution failed' }
             Run-Tests 'candidate' $tags $label
+            $baseline = @(Select-String -Path (Join-Path $out "$label-pinned-tests.txt") -Pattern 'DEBT61 ' | ForEach-Object { $_.Line -replace '^.*DEBT61 ', '' })
+            $candidate = @(Select-String -Path (Join-Path $out "$label-candidate-tests.txt") -Pattern 'DEBT61 ' | ForEach-Object { $_.Line -replace '^.*DEBT61 ', '' })
+            if ($baseline.Count -ne 3 -or $candidate.Count -ne 3 -or ($baseline -join "`n") -cne ($candidate -join "`n")) { throw "Comment response changed for $label" }
             go build -mod=readonly -tags $tags -o (Join-Path $out "$label-candidate.exe") .
             if ($LASTEXITCODE) { throw 'Consumer candidate build failed' }
             # Do not publish a consumer build with a local replace.
