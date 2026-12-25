@@ -24,13 +24,8 @@ type videoFrames struct {
 	cues      []Cue
 	start     *StartMetrics
 	rect      ui.Rect
-	limit     int
-	rate      float64
-	running   bool
-	due       time.Time
 	sampledAt time.Time
-	moving    bool
-	sampled   bool
+	frameSchedule
 }
 
 // StopVideo drops the retained clock and cues. Call when hiding or detaching
@@ -62,10 +57,8 @@ func (d *Overlay) DrawVideo(ctx *ui.Context, r ui.Rect, cues []Cue, clock VideoC
 		return at
 	}
 	v := &d.video
-	if v.limit != maxFPS || v.rect != r || v.clock == nil || d.LayoutDirty || oldScale != d.Prewarm.Scale {
-		v.due = time.Time{}
-	}
-	v.clock, v.cues, v.start, v.rect, v.limit = clock, cues, start, r, maxFPS
+	v.configure(maxFPS, v.rect != r || v.clock == nil || d.LayoutDirty || oldScale != d.Prewarm.Scale)
+	v.clock, v.cues, v.start, v.rect = clock, cues, start, r
 	d.sampleVideo(ctx.Now(), at.Milliseconds())
 	if d.drawVideo == nil {
 		d.drawVideo = d.paintVideo
@@ -83,24 +76,17 @@ func (d *Overlay) sampleVideo(now time.Time, ms int64) {
 	v.sampledAt = now
 	rate := v.clock.Rate()
 	playing := v.clock.Playing() && !v.clock.Buffering() && rate > 0
-	if playing != v.running || rate != v.rate || ms < d.Last || !playing {
-		v.due = time.Time{}
-	}
 	if v.sampled && v.rate != rate {
 		d.Prewarm.Reset()
 	}
-	v.running, v.rate = playing, rate
-	if playing && !v.due.IsZero() && now.Before(v.due) {
+	if !v.shouldAdvance(now, rate, playing, ms < d.Last) {
 		return
 	}
 	d.Prewarm.drawFrame = now
-	// Avoid rescanning a dense wall of fixed captions on every video build.
-	changed := !v.sampled || d.LayoutDirty || d.Width != v.rect.W || d.Height != v.rect.H ||
-		ms < d.Last || len(d.Active) != 0 && ms >= d.nextExpiry ||
-		d.Next < len(v.cues) && ms >= v.cues[d.Next].Start
-	d.advance(v.rect, v.cues, ms, v.start)
-	if changed {
-		v.sampled = true
+	changed := d.advance(v.rect, v.cues, ms, v.start)
+	// Only inspect motion when the active set may have changed. A wall
+	// of fixed captions can stay on screen for many unrelated UI builds.
+	if changed || !v.sampled {
 		v.moving = false
 		for i := range d.Active {
 			if d.Active[i].Style.Position == Scroll {
@@ -109,17 +95,7 @@ func (d *Overlay) sampleVideo(now time.Time, ms int64) {
 			}
 		}
 	}
-	if !playing || !v.moving || v.limit <= 0 {
-		v.due = time.Time{}
-		return
-	}
-	period := time.Second / time.Duration(min(v.limit, 1000))
-	// Preserve the phase across late callbacks without catching up missed
-	// frames in a loop. Unrelated video builds never postpone a deadline.
-	if v.due.IsZero() {
-		v.due = now
-	}
-	v.due = now.Add(period - now.Sub(v.due)%period)
+	v.recordSample(now)
 }
 
 func (d *Overlay) paintVideo(p *ui.Painter, bounds ui.Rect) {
@@ -138,23 +114,14 @@ func (d *Overlay) paintVideo(p *ui.Painter, bounds ui.Rect) {
 		return
 	}
 	d.PrepareFrame(v.rect, p.Scale(), v.cues, d.Last, now, d.Prewarm.Revision, v.start)
-	if v.moving {
-		if v.limit <= 0 {
-			p.AnimationFrame()
-		} else {
-			p.After(v.due.Sub(now))
-		}
+	until, pending := d.untilChange(v.cues)
+	delay, wake := v.nextWake(now, until, pending)
+	if !wake {
 		return
 	}
-	// Fixed captions require just one wake at the next media boundary.
-	// Re-read the clock there even if playback stalled or the timer was early.
-	if len(d.Active) == 0 && d.Next == len(v.cues) {
-		return
+	if delay == 0 {
+		p.AnimationFrame()
+	} else {
+		p.After(delay)
 	}
-	next := d.nextExpiry
-	if d.Next < len(v.cues) && (len(d.Active) == 0 || v.cues[d.Next].Start < next) {
-		next = v.cues[d.Next].Start
-	}
-	delay := float64(next-d.Last) * float64(time.Millisecond) / v.rate
-	p.After(time.Duration(max(float64(time.Millisecond), min(delay, float64(time.Hour)))))
 }

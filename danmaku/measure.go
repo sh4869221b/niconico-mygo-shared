@@ -56,3 +56,53 @@ func Measure(key MeasureKey, viewWidth, viewHeight float32, fontSize int, extent
 
 	return Metrics{width, height, font.Size, viewWidth}
 }
+
+// The same text, size and alignment share metrics within a video viewport.
+// Cache only numeric geometry for the whole video. Shaped layouts
+// live only with the active labels in Overlay.
+func (c Cue) MeasureKey() MeasureKey {
+	return MeasureKey{Body: c.Body, Size: c.Style.Size, Fixed: c.Style.Position != Scroll}
+}
+
+// Moving text depends only on the height. Fixed text can shrink or align
+// multiple lines to the available width. Keep at most one value per key.
+func (d *Overlay) CachedMeasure(key MeasureKey) (Metrics, bool) {
+	m, ok := d.Measures[key]
+	return m, ok && (!key.Fixed || m.FitWidth == d.Width)
+}
+
+func (d *Overlay) MeasureCue(c Cue) Metrics {
+	m, _ := d.measureWithStart(c, nil)
+	return m
+}
+
+func (d *Overlay) measureWithStart(c Cue, start *StartMetrics) (Metrics, ui.LabelLayout) {
+	var layout ui.LabelLayout
+	key := c.MeasureKey()
+	if m, ok := d.CachedMeasure(key); ok {
+		if _, ok := d.startMeasure(start, c, key); ok {
+			delete(start.Entries, key)
+		}
+		return m, layout
+	}
+	m, prepared := d.startMeasure(start, c, key)
+	if prepared {
+		delete(start.Entries, key)
+		delete(d.Prewarm.Prepared, key)
+	} else if m, prepared = d.Prewarm.Prepared[key]; prepared {
+		delete(d.Prewarm.Prepared, key)
+	} else {
+		layout = d.labels.NewLayout()
+		m = Measure(key, d.Width, d.Height, d.FontSize, layout.Extent)
+	}
+	// The player owns one cue list (at most 15,000 comments).
+	if d.Measures == nil {
+		d.Measures = make(map[MeasureKey]Metrics)
+	}
+	d.Measures[key] = m
+	return m, layout
+}
+
+func (d *Overlay) measureUncached(key MeasureKey) Metrics {
+	return Measure(key, d.Width, d.Height, d.FontSize, d.labels.Extent)
+}

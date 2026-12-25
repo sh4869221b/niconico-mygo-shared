@@ -1,9 +1,26 @@
 package danmaku
 
-import (
-	"slices"
-	"time"
-)
+import "slices"
+
+// Box describes the measured position in viewport coordinates.
+type Box struct {
+	Start, End    int64
+	Width, Height float32
+	Y             float32
+	Row           uint16 // original row, stable across seeks
+}
+
+// X is the horizontal coordinate of a scrolling label at a media millisecond.
+func (c Box) X(at int64, areaWidth float32) float32 {
+	return areaWidth - (areaWidth+c.Width)*float32(at-c.Start)/float32(c.End-c.Start)
+}
+
+func (c Box) left(at int64, width float32, pos Position) float32 {
+	if pos == Scroll {
+		return c.X(at, width)
+	}
+	return (width - c.Width) / 2
+}
 
 // A slot belongs to an index in the current, filtered entrance order.
 // A fixed caption may be positioned ahead of its turn to paint.
@@ -19,7 +36,7 @@ type placement struct {
 	noFit            [2]float32 // smallest height that did not fit from each edge
 	occupied         coverage
 	boxes            []plannedComment
-	fixedOrder       []int // at most MeasuresPerFrame+1 upcoming fixed rows
+	fixedOrder       []int // at most fixedPriority+1 upcoming fixed rows
 	fixedFrom        int   // moving entrance that last requested the window
 	fixedScanned     int   // next entrance to examine
 	cuts             []int64
@@ -70,6 +87,9 @@ func commonCenter(cues []Cue) bool {
 // seeking. Count expirations, not entrances: fixed and moving labels can
 // exit in a different order.
 const placementHistory = 192
+
+// Fixed priority is a placement rule, independent of the prewarm quota.
+const fixedPriority = 4
 
 func placementCuts(cues []Cue) []int64 {
 	if len(cues) <= placementHistory {
@@ -123,6 +143,13 @@ func placementCuts(cues []Cue) []int64 {
 		}
 	}
 	return cuts
+}
+
+func (p *placement) refilter() {
+	// The numeric slots contain no text or layouts. Reuse their storage
+	// but force restart to clear and reindex even a same-length filter.
+	p.resetMoving()
+	*p = placement{boxes: p.boxes[:0], moving: p.moving}
 }
 
 func (p *placement) resetMoving() {
@@ -189,7 +216,7 @@ func (p *placement) fixedPath(cues []Cue, i int) []int {
 		p.fixedOrder = slices.Delete(p.fixedOrder, 0, 1)
 	}
 	p.fixedScanned = max(i+1, p.fixedScanned)
-	for len(p.fixedOrder) <= MeasuresPerFrame && p.fixedScanned < len(cues) &&
+	for len(p.fixedOrder) <= fixedPriority && p.fixedScanned < len(cues) &&
 		cues[p.fixedScanned].Start < cues[i].End {
 		j := p.fixedScanned
 		p.fixedScanned++
@@ -197,11 +224,12 @@ func (p *placement) fixedPath(cues []Cue, i int) []int {
 			p.fixedOrder = append(p.fixedOrder, j)
 		}
 	}
-	return p.fixedOrder[:min(MeasuresPerFrame, len(p.fixedOrder))]
+	return p.fixedOrder[:min(fixedPriority, len(p.fixedOrder))]
 }
 
-func (d *Overlay) placeCue(cues []Cue, i int, m Metrics, start *StartMetrics) Box {
-	p := &d.placement
+// admit handles the priority order, including cache hits. The caller
+// supplies numeric dimensions only for unplaced fixed captions.
+func (p *placement) admit(cues []Cue, i int, m Metrics, width, height float32, measure func(Cue) Metrics) Box {
 	p.boxes[i].visited = true
 	if p.boxes[i].End != 0 {
 		return p.boxes[i].Box
@@ -217,38 +245,12 @@ func (d *Overlay) placeCue(cues []Cue, i int, m Metrics, start *StartMetrics) Bo
 				break
 			}
 			if p.boxes[j].End == 0 {
-				p.place(cues, j, i, d.reservationMeasure(cues[j], start), d.Width, d.Height)
+				p.place(cues, j, i, measure(cues[j]), width, height)
 			}
 			end = j + 1
 		}
 	}
-	return p.place(cues, i, end, m, d.Width, d.Height)
-}
-
-// Leave prepared dimensions available until Draw admits
-// the reserved caption to the paint list.
-func (d *Overlay) reservationMeasure(c Cue, start *StartMetrics) Metrics {
-	key := c.MeasureKey()
-	if m, ok := d.CachedMeasure(key); ok {
-		return m
-	}
-	if m, ok := d.startMeasure(start, c, key); ok {
-		return m
-	}
-	if m, ok := d.Prewarm.Prepared[key]; ok {
-		return m
-	}
-	// Preserve the ordinary reservation priority. In fast, dense
-	// playback, let lookahead use only the remaining time and slots.
-	if c.Start > d.Last {
-		if d.denseFastVideo(d.video.cues, d.Last) {
-			defer d.Prewarm.chargeReservation(time.Now())
-		} else {
-			d.Prewarm.Frame = d.Prewarm.drawFrame
-		}
-	}
-	m, _ := d.measureWithStart(c, start)
-	return m
+	return p.place(cues, i, end, m, width, height)
 }
 
 func (p *placement) place(cues []Cue, i, end int, m Metrics, width, height float32) Box {
@@ -285,7 +287,7 @@ func (p *placement) place(cues []Cue, i, end int, m Metrics, width, height float
 		p.occupied.add(c.band, 1)
 	} else if c.position != Scroll {
 		p.fixed.add(i, c.Width)
-	} else if len(p.fixedOrder) > MeasuresPerFrame {
+	} else if len(p.fixedOrder) > fixedPriority {
 		// Only a fixed caption beyond the priority slots can still need
 		// this moving label in its conflict index.
 		p.scrolling.add(i, c.Width)

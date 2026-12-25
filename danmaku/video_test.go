@@ -297,7 +297,7 @@ func TestLookaheadMediaWindow(t *testing.T) {
 func TestFastVideoPrewarmCapsAndCancellation(t *testing.T) {
 	cs := replayCase{name: "wave", total: 1500, live: 1500}.stream()
 	d := Overlay{Width: 640, Height: 360, Last: 1200}
-	d.video = videoFrames{running: true, rate: 2}
+	d.video.running, d.video.rate = true, 2
 	allow := func() bool { return true }
 	for i, want := range []int{4, 12, 28} {
 		d.PrepareUpcoming(cs, d.Last, allow, nil)
@@ -341,7 +341,7 @@ func TestFastVideoPrewarmCapsAndCancellation(t *testing.T) {
 func TestReservationSharesFastVideoBudget(t *testing.T) {
 	cs := replayCase{name: "wave", total: 500, live: 500}.stream()
 	d := Overlay{Width: 640, Height: 360, Last: 1200}
-	d.video = videoFrames{running: true, rate: 2}
+	d.video.running, d.video.rate = true, 2
 	r := ui.Rect{W: d.Width, H: d.Height}
 	now := time.Now()
 	p := &d.Prewarm
