@@ -2,31 +2,9 @@ package danmaku
 
 import (
 	"slices"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
-
-// Box describes the measured position in viewport coordinates.
-type Box struct {
-	Start, End    int64
-	Width, Height float32
-	Y             float32
-	Row           uint16 // original row, stable across seeks
-}
-
-// X is the horizontal coordinate of a scrolling label at a media millisecond.
-func (c Box) X(at int64, areaWidth float32) float32 {
-	return areaWidth - (areaWidth+c.Width)*float32(at-c.Start)/float32(c.End-c.Start)
-}
-
-func (c Box) left(at int64, width float32, pos Position) float32 {
-	if pos == Scroll {
-		return c.X(at, width)
-	}
-	return (width - c.Width) / 2
-}
 
 // Label is one active cue, in paint order.
 type Label struct {
@@ -88,10 +66,7 @@ func (d *Overlay) InvalidateLayout() {
 // live layouts indexed by their original row in the same source video.
 func (d *Overlay) Refilter() {
 	d.checkpoints = checkpoints{}
-	// The numeric slots contain no text or layouts. Reuse their storage
-	// but force restart to clear and reindex even a same-length filter.
-	d.placement.resetMoving()
-	d.placement = placement{boxes: d.placement.boxes[:0], moving: d.placement.moving}
+	d.placement.refilter()
 	d.RebuildActive()
 }
 
@@ -146,9 +121,9 @@ func (d *Overlay) bind(ctx *ui.Context, r ui.Rect) bool {
 	return true
 }
 
-// advance works in both the build pass and a retained paint callback.
-// All placement, cache and batch decisions share this path.
-func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetrics) {
+// preparePlacement restarts only when a resize, new interval or seek
+// requires it. Return row slots for reusing any surviving shaped layouts.
+func (d *Overlay) preparePlacement(r ui.Rect, comments []Cue, ms int64, start *StartMetrics) (restart bool, slots []uint32) {
 	resized := d.Width != r.W || d.Height != r.H
 	if resized {
 		if d.Height != r.H || d.metricsScaleChanged {
@@ -156,8 +131,7 @@ func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetri
 		}
 		d.metricsScaleChanged = false
 	}
-	var slots []uint32
-	restart := resized || len(d.placement.boxes) != len(comments) ||
+	restart = resized || len(d.placement.boxes) != len(comments) ||
 		d.placement.outside(ms) || ms-d.Last >= ScrollLifetime
 	if restart || d.LayoutDirty || ms < d.Last {
 		d.Prewarm.Reset()
@@ -184,12 +158,26 @@ func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetri
 		d.Layouts = d.Layouts[:0]
 		d.Active = d.Active[:0]
 	}
+	return restart, slots
+}
+
+func (d *Overlay) placeCue(cues []Cue, i int, m Metrics, start *StartMetrics) Box {
+	return d.placement.admit(cues, i, m, d.Width, d.Height, func(c Cue) Metrics {
+		return d.reservationMeasure(c, start)
+	})
+}
+
+// advance serves both the build pass and the retained painter. Report
+// changes to the paint list here, where rewinds and expiry are decided.
+func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetrics) bool {
+	restart, slots := d.preparePlacement(r, comments, ms, start)
+	changed := restart || ms < d.Last
 	// A paused frame doesn't consume the hint. A rewind or a new
 	// placement interval discards it along with the old entrance.
 	previousBurst := 0
 	if d.reserveScrolling && (restart || ms != d.Last) {
 		if !restart && ms > d.Last {
-			previousBurst = d.scrollingGlyphs(ms, comments[d.Next:])
+			previousBurst = scrollingGlyphs(d.Active, ms, comments[d.Next:])
 		}
 		d.reserveScrolling = false
 	}
@@ -198,12 +186,13 @@ func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetri
 	// comment actually ends, keeping the draw order of simultaneous cues.
 	if len(d.Active) != 0 && ms >= d.nextExpiry {
 		d.expire(ms)
+		changed = true
 	}
-	older, moving, spare := len(d.Active), 0, 0
-	d.glyphEstimate = d.ReserveBurst(comments[d.Next:], ms)
-	// One caption cannot reach the standalone hint threshold.
-	multiple := d.Next+1 < len(comments) && comments[d.Next+1].Start <= ms
-	adjustment, changed := 0, false
+	budget := glyphBudget{
+		base:     d.ReserveBurst(comments[d.Next:], ms),
+		older:    len(d.Active),
+		multiple: d.Next+1 < len(comments) && comments[d.Next+1].Start <= ms,
+	}
 	primeAt := d.Next
 	for d.Next < len(comments) && comments[d.Next].Start <= ms {
 		if d.Next == primeAt {
@@ -230,50 +219,32 @@ func (d *Overlay) advance(r ui.Rect, comments []Cue, ms int64, start *StartMetri
 				layout = d.held[slots[c.Row]-1]
 			}
 			d.Layouts = append(d.Layouts, layout)
-			if c.Style.Position == Scroll {
-				moving++
-				if d.glyphEstimate > 0 && len(c.Body) > burstRunes {
-					// Only discount a full two-pass estimate when less
-					// than half of it is needed for non-space runes.
-					if slots := burstGlyphHint(c.Body); slots < burstRunes && utf8.RuneCountInString(c.Body) >= burstRunes {
-						spare += 2*burstRunes - slots
-					}
-				}
-			} else if multiple && len(c.Body) > burstRunes {
-				delta := fixedGlyphAdjustment(c.Body, box.Width, d.Width, d.glyphEstimate > 0)
-				// Opposite adjustments can cancel. The painter still needs scratch.
-				changed = changed || delta != 0
-				adjustment += delta
-			}
+			budget.admit(c.Style.Position, c.Body, box.Width, d.Width)
+			changed = true
 		}
 	}
-	// A second wave may occupy the space between the visible ends of
-	// scrolling art. Keep a full allowance for overlapping rows and
-	// shrink only if over half the original hint is still unused. This
-	// looks ahead at most one cue per sparse row in this burst.
-	spare -= 2 * burstRunes * older
-	for i := d.Next; spare > d.glyphEstimate/2 && i < len(comments) && comments[i].Start-ms < ScrollLifetime; i++ {
-		spare -= 2 * burstRunes
-	}
-	if spare > d.glyphEstimate/2 {
-		adjustment -= spare
-		changed = true
-	}
-	if adjustment >= fixedGlyphMinimum || d.glyphEstimate > 0 && changed {
-		// Leave room for both passes of a typical label, even where
-		// clipping removes one pass. Longer labels grow as needed.
-		d.glyphEstimate = min(burstGlyphLimit, d.glyphEstimate+adjustment+2*64)
-	}
-	// A large entrance over an existing group can outgrow the room for
-	// either group alone. Scan at most four older labels per new one.
-	if moving >= burstBatch && older > 0 && older <= 4*moving {
+	d.glyphEstimate = max(budget.estimate(comments[d.Next:], ms), previousBurst)
+	if budget.needsScrollingHint() {
 		d.reserveScrolling = true
 	}
-	d.glyphEstimate = max(d.glyphEstimate, previousBurst)
 	if slots != nil {
 		clear(d.held)
 		clear(slots)
 	}
+	return changed
+}
+
+// untilChange returns the media milliseconds to the next entrance or
+// exit. nextExpiry is only meaningful while a label is active.
+func (d *Overlay) untilChange(cues []Cue) (int64, bool) {
+	active := len(d.Active) != 0
+	if d.Next < len(cues) && (!active || cues[d.Next].Start < d.nextExpiry) {
+		return cues[d.Next].Start - d.Last, true
+	}
+	if active {
+		return d.nextExpiry - d.Last, true
+	}
+	return 0, false
 }
 
 // Inside the same placement interval a short forward seek can use
@@ -347,128 +318,16 @@ func (d *Overlay) liveLayouts(ms int64) []uint32 {
 	return d.heldRows
 }
 
-// Bound the expanded hint by the previous maximum for 15,000 rows.
-const (
-	burstRunes      = 24
-	burstBatch      = 64
-	burstGlyphLimit = 2 * burstRunes * 15000
-	// Below 64 rows, reserve only for a group of long captions larger
-	// than a single 240-rune label, including both outline and fill.
-	fixedGlyphMinimum = 2 * 256
-)
-
-// Return the change to the base hint for a fixed caption. Shrinking
-// long captions to fit can reveal more than 24 glyphs. Spacing in
-// comment art can leave far fewer visible. Never shrink the estimate
-// just because the caption is clipped: other lines might still fit.
-func fixedGlyphAdjustment(body string, width, viewport float32, reserved bool) int {
-	n, total := 0, 0
-	for _, r := range body {
-		total++
-		if !unicode.IsSpace(r) {
-			n++
-		}
-	}
-	if reserved && total >= burstRunes && n <= burstRunes {
-		// ReserveBurst counted a full 24 runes, including whitespace.
-		return 2 * (n - burstRunes)
-	}
-	if width > viewport {
-		n = min(n, int(float32(n)*viewport/width)+4)
-	}
-	if n <= burstRunes {
-		return 0
-	}
-	if reserved {
-		n -= burstRunes
-	}
-	return 2 * n
-}
-
-// Scrolling labels start outside the clip. On the first moving frame
-// after a burst, estimate both passes of the labels still active one
-// entrance lead later. Ignore spaces and rows that are about to expire.
-func (d *Overlay) scrollingGlyphs(ms int64, pending []Cue) int {
-	until := ms + ScrollLeadMS
-	glyphs := 0
-	for i := range d.Active {
-		item := &d.Active[i]
-		if item.End > until {
-			glyphs += burstGlyphHint(item.Body)
-		}
-	}
-	glyphs = min(glyphs, burstGlyphLimit)
-	// Fixed captions recorded alongside the wave enter one lead later.
-	// Limit the lookahead to one cue per active label and a quarter of
-	// the current estimate. Larger waves get their own entrance hint.
-	if n := len(d.Active); len(pending) > n && pending[n].Start <= until {
-		return glyphs
-	}
-	fixed, moving, captions := 0, 0, 0
-	for i := range pending {
-		c := &pending[i]
-		if c.Start > until {
-			break
-		}
-		slots := burstGlyphHint(c.Body)
-		if c.Style.Position == Scroll {
-			// These rows are still entering the clip. Allow one of two passes.
-			moving += slots / 2
-		} else {
-			captions++
-			// Leave another burst or a caption needing its fitted width
-			// to the existing entrance estimate.
-			if captions >= burstBatch || slots == 2*burstRunes {
-				return glyphs
-			}
-			fixed += slots
-		}
-		if fixed+moving > glyphs/4 {
-			return glyphs
-		}
-	}
-	// Avoid growing for a continuous stream of mostly clipped text.
-	if fixed < moving {
-		return glyphs
-	}
-	return min(burstGlyphLimit, glyphs+fixed+moving)
-}
-
-// Count both passes of visible text up to the per-row burst estimate.
-func burstGlyphHint(body string) int {
-	n := 0
-	for _, r := range body {
-		if !unicode.IsSpace(r) {
-			n++
-			if n == burstRunes {
-				break
-			}
-		}
-	}
-	return 2 * n
-}
-
 // ReserveBurst avoids repeated growth and copying when a frame admits
 // many labels at once. Each rune can contribute both stroke and fill.
 // Limit the hint for long, mostly clipped lines. Painting grows normally
 // if more glyphs are needed.
 func (d *Overlay) ReserveBurst(pending []Cue, ms int64) int {
-	if len(pending) < burstBatch || pending[burstBatch-1].Start > ms {
-		return 0
+	count, glyphs := burstSize(pending, ms)
+	if count > 0 {
+		d.Active = slices.Grow(d.Active, count)
+		d.Layouts = slices.Grow(d.Layouts, count)
 	}
-	count, glyphs := 0, 0
-	for i := range pending {
-		c := &pending[i]
-		if c.Start > ms {
-			break
-		}
-		if c.End > ms {
-			count++
-			glyphs += 2 * min(burstRunes, utf8.RuneCountInString(c.Body))
-		}
-	}
-	d.Active = slices.Grow(d.Active, count)
-	d.Layouts = slices.Grow(d.Layouts, count)
 	return glyphs
 }
 
@@ -497,56 +356,6 @@ func (d *Overlay) paintLabels(p *ui.Painter, r ui.Rect) {
 		font.Size = item.FontSize
 		labels.Draw(&d.Layouts[i], box, item.Body, font, color, border, item.Style.Position != Scroll)
 	}
-}
-
-// The same text, size and alignment share metrics within a video viewport.
-// Cache only numeric geometry for the whole video. Shaped layouts
-// live with the active labels above.
-func (c Cue) MeasureKey() MeasureKey {
-	return MeasureKey{Body: c.Body, Size: c.Style.Size, Fixed: c.Style.Position != Scroll}
-}
-
-// Moving text depends only on the height. Fixed text can shrink or align
-// multiple lines to the available width. Keep at most one value per key.
-func (d *Overlay) CachedMeasure(key MeasureKey) (Metrics, bool) {
-	m, ok := d.Measures[key]
-	return m, ok && (!key.Fixed || m.FitWidth == d.Width)
-}
-
-func (d *Overlay) MeasureCue(c Cue) Metrics {
-	m, _ := d.measureWithStart(c, nil)
-	return m
-}
-
-func (d *Overlay) measureWithStart(c Cue, start *StartMetrics) (Metrics, ui.LabelLayout) {
-	var layout ui.LabelLayout
-	key := c.MeasureKey()
-	if m, ok := d.CachedMeasure(key); ok {
-		if _, ok := d.startMeasure(start, c, key); ok {
-			delete(start.Entries, key)
-		}
-		return m, layout
-	}
-	m, prepared := d.startMeasure(start, c, key)
-	if prepared {
-		delete(start.Entries, key)
-		delete(d.Prewarm.Prepared, key)
-	} else if m, prepared = d.Prewarm.Prepared[key]; prepared {
-		delete(d.Prewarm.Prepared, key)
-	} else {
-		layout = d.labels.NewLayout()
-		m = Measure(key, d.Width, d.Height, d.FontSize, layout.Extent)
-	}
-	// The player owns one cue list (at most 15,000 comments).
-	if d.Measures == nil {
-		d.Measures = make(map[MeasureKey]Metrics)
-	}
-	d.Measures[key] = m
-	return m, layout
-}
-
-func (d *Overlay) measureUncached(key MeasureKey) Metrics {
-	return Measure(key, d.Width, d.Height, d.FontSize, d.labels.Extent)
 }
 
 // Keep each surviving run in paint order. The prefix before the first

@@ -183,3 +183,29 @@ func (p *Lookahead) chargeReservation(began time.Time) {
 	p.reserved += time.Since(began)
 	p.reservedCount++
 }
+
+// Leave prepared dimensions available until Draw admits
+// the reserved caption to the paint list.
+func (d *Overlay) reservationMeasure(c Cue, start *StartMetrics) Metrics {
+	key := c.MeasureKey()
+	if m, ok := d.CachedMeasure(key); ok {
+		return m
+	}
+	if m, ok := d.startMeasure(start, c, key); ok {
+		return m
+	}
+	if m, ok := d.Prewarm.Prepared[key]; ok {
+		return m
+	}
+	// Preserve the ordinary reservation priority. In fast, dense
+	// playback, let lookahead use only the remaining time and slots.
+	if c.Start > d.Last {
+		if d.denseFastVideo(d.video.cues, d.Last) {
+			defer d.Prewarm.chargeReservation(time.Now())
+		} else {
+			d.Prewarm.Frame = d.Prewarm.drawFrame
+		}
+	}
+	m, _ := d.measureWithStart(c, start)
+	return m
+}
